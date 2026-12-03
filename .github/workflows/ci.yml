@@ -101,10 +101,10 @@ jobs:
         run: >-
           uv run bandit -r app exploits metadata scripts -c pyproject.toml
           --exit-zero -f json -o "$RUNNER_TEMP/bandit.json"
-      - name: Findings match security/bandit-expected.json
+      - name: Findings match security/expected
         run: >-
           uv run python -m scripts.check_findings bandit
-          "$RUNNER_TEMP/bandit.json" security/bandit-expected.json
+          "$RUNNER_TEMP/bandit.json" security/expected
 
   semgrep:
     name: semgrep (against the expected findings)
@@ -146,10 +146,10 @@ jobs:
           done
           uv run semgrep scan --metrics=off --disable-version-check "${configs[@]}" \
             --json --output "$RUNNER_TEMP/semgrep.json" app exploits metadata scripts
-      - name: Findings match security/semgrep-expected.json
+      - name: Findings match security/expected
         run: >-
           uv run python -m scripts.check_findings semgrep
-          "$RUNNER_TEMP/semgrep.json" security/semgrep-expected.json
+          "$RUNNER_TEMP/semgrep.json" security/expected
 
   pip-audit:
     name: pip-audit (the app's dependencies)

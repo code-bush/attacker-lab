@@ -1,0 +1,9 @@
+{
+  "semgrep": [
+    {
+      "rule": "python.flask.security.xss.audit.template-unescaped-with-safe",
+      "path": "app/templates/invoice.html"
+    }
+  ],
+  "bandit": []
+}

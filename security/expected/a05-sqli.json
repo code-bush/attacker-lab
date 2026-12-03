@@ -1,0 +1,14 @@
+{
+  "semgrep": [
+    {
+      "rule": "python.lang.security.audit.formatted-sql-query",
+      "path": "app/invoices.py"
+    }
+  ],
+  "bandit": [
+    {
+      "rule": "B608",
+      "path": "app/invoices.py"
+    }
+  ]
+}

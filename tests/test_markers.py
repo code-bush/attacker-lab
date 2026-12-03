@@ -2,6 +2,8 @@
 
 import json
 import logging
+import shutil
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -9,20 +11,36 @@ import pytest
 from scripts import check_findings, markers
 from tests.conftest import REPO
 
-EXPECTED = {
-    "bandit": REPO / "security" / "bandit-expected.json",
-    "semgrep": REPO / "security" / "semgrep-expected.json",
-}
+EXPECTED = REPO / "security" / "expected"
+EXERCISES = REPO / "security" / "exercises.toml"
 
 
-@pytest.mark.parametrize("tool", sorted(EXPECTED))
-def test_expected_entries_are_well_formed(tool: str) -> None:
-    check_findings.expected_keys(json.loads(EXPECTED[tool].read_text()))
+@pytest.mark.parametrize("tool", check_findings.TOOLS)
+def test_expected_files_are_well_formed(tool: str) -> None:
+    check_findings.expected_keys(EXPECTED, tool)
 
 
-@pytest.mark.parametrize("tool", sorted(EXPECTED))
+def test_each_expected_file_is_listed_under_its_own_exercise() -> None:
+    exercises = tomllib.loads(EXERCISES.read_text(encoding="utf-8"))
+    problems: list[str] = []
+    for path in sorted(EXPECTED.glob("*.json")):
+        exercise = path.stem
+        listed = f"security/expected/{path.name}"
+        if listed not in exercises.get(exercise, {}).get("paths", []):
+            problems.append(f"{listed} is not in exercises.toml under [{exercise}]")
+    for exercise, entry_ in exercises.items():
+        others = [
+            p
+            for p in entry_["paths"]
+            if p.startswith("security/") and p != f"security/expected/{exercise}.json"
+        ]
+        problems += [f"[{exercise}] lists {p}, which is not its own expected file" for p in others]
+    assert problems == [], "\n".join(problems)
+
+
+@pytest.mark.parametrize("tool", check_findings.TOOLS)
 def test_every_expected_id_has_a_marker_in_its_path(tool: str) -> None:
-    keys = check_findings.expected_keys(json.loads(EXPECTED[tool].read_text()))
+    keys = check_findings.expected_keys(EXPECTED, tool)
     problems = [
         f"{tool}: {path} has no VULNERABLE ({exercise}) marker"
         for _, path, exercise in keys
@@ -93,13 +111,29 @@ def entry(rule: str = RULE, path: str = PATH, exercise: str = "a05-sqli") -> dic
     return {"id": exercise, "rule": rule, "path": path}
 
 
-def run_check(root: Path, tool: str, report: object, expected: object) -> int:
-    report_path, expected_path = root / "report.json", root / "expected.json"
+def run_check_files(root: Path, tool: str, report: object, files: dict[str, object]) -> int:
+    """Run the checker with ``files`` (name -> JSON content) as the expected directory."""
+    report_path, expected_dir = root / "report.json", root / "expected"
     report_path.write_text(json.dumps(report))
-    expected_path.write_text(json.dumps(expected))
+    shutil.rmtree(expected_dir, ignore_errors=True)
+    expected_dir.mkdir()
+    for name, content in files.items():
+        (expected_dir / name).write_text(json.dumps(content))
     return check_findings.main(
-        ["check_findings", tool, str(report_path), str(expected_path)], root=root
+        ["check_findings", tool, str(report_path), str(expected_dir)], root=root
     )
+
+
+def run_check(root: Path, tool: str, report: object, expected: list[dict[str, str]]) -> int:
+    """Run the checker with ``expected`` entries ({id, rule, path}) written one file per id."""
+    by_id: dict[str, list[dict[str, str]]] = {}
+    for item in expected:
+        by_id.setdefault(item["id"], []).append({"rule": item["rule"], "path": item["path"]})
+    files: dict[str, object] = {
+        f"{exercise}.json": {t: found if t == tool else [] for t in check_findings.TOOLS}
+        for exercise, found in by_id.items()
+    }
+    return run_check_files(root, tool, report, files)
 
 
 OK = check_findings.EXIT_OK
@@ -214,19 +248,61 @@ def test_fails_when_nothing_was_scanned(root: Path) -> None:
     assert run_check(root, "bandit", nothing, []) == MISMATCH
 
 
+def test_the_other_tools_findings_are_not_expected_here(root: Path) -> None:
+    files: dict[str, object] = {
+        "a05-sqli.json": {"semgrep": [], "bandit": [{"rule": "B608", "path": PATH}]}
+    }
+    assert run_check_files(root, "semgrep", semgrep_report(), files) == OK
+    assert run_check_files(root, "bandit", bandit_report(), files) == MISMATCH
+
+
+GOOD = {"semgrep": [{"rule": RULE, "path": PATH}], "bandit": []}
+
+
 @pytest.mark.parametrize(
-    "expected",
+    ("name", "content"),
     [
-        {"rule": RULE},
-        [{"id": "a05-sqli", "rule": RULE, "path": PATH, "line": 6}],
-        [{"id": "a05-sqli", "rule": RULE}],
-        [{"id": 5, "rule": RULE, "path": PATH}],
-        ["a05-sqli"],
+        ("a05-sqli.json", [{"rule": RULE, "path": PATH}]),
+        ("a05-sqli.json", {"semgrep": []}),
+        ("a05-sqli.json", {"semgrep": [], "bandit": [], "pylint": []}),
+        ("a05-sqli.json", {"semgrep": {"rule": RULE}, "bandit": []}),
+        ("a05-sqli.json", {"semgrep": [{"rule": RULE, "path": PATH, "line": 6}], "bandit": []}),
+        (
+            "a05-sqli.json",
+            {"semgrep": [{"id": "a05-sqli", "rule": RULE, "path": PATH}], "bandit": []},
+        ),
+        ("a05-sqli.json", {"semgrep": [{"rule": RULE}], "bandit": []}),
+        ("a05-sqli.json", {"semgrep": [{"rule": 5, "path": PATH}], "bandit": []}),
+        ("a05-sqli.json", {"semgrep": ["a05-sqli"], "bandit": []}),
+        ("sqli.json", GOOD),
+        ("A05-SQLI.json", GOOD),
+        ("a05-sqli.txt", GOOD),
     ],
-    ids=["not-a-list", "old-line-key", "no-path", "id-not-str", "not-an-object"],
+    ids=[
+        "old-list-form",
+        "missing-tool",
+        "unknown-tool",
+        "tool-not-a-list",
+        "old-line-key",
+        "old-id-key",
+        "no-path",
+        "rule-not-str",
+        "not-an-object",
+        "name-not-an-id",
+        "name-upper-case",
+        "not-json",
+    ],
 )
-def test_rejects_malformed_expected(root: Path, expected: object) -> None:
-    assert run_check(root, "semgrep", semgrep_report(), expected) == USAGE
+def test_rejects_malformed_expected(root: Path, name: str, content: object) -> None:
+    assert run_check_files(root, "semgrep", semgrep_report(), {name: content}) == USAGE
+
+
+def test_rejects_an_expected_path_that_is_not_a_directory(root: Path) -> None:
+    report = root / "report.json"
+    report.write_text(json.dumps(semgrep_report()))
+    for expected in (root / "missing", report):
+        argv = ["check_findings", "semgrep", str(report), str(expected)]
+        assert check_findings.main(argv, root=root) == USAGE
 
 
 def test_rejects_bad_arguments_and_input(root: Path) -> None:

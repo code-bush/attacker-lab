@@ -1,5 +1,7 @@
 # The files each exercise's fix may change. A fix commit (branch fix/<id>, tag fix-<id>)
 # touches only the paths listed under its ID, so `git diff main fix-<id>` is that one fix.
+# An exercise whose plant a scanner reports lists its own security/expected/<id>.json,
+# which its fix deletes.
 
 [a01-idor]
 paths = [
@@ -15,8 +17,7 @@ paths = [
     "app/url_import.py",
     "app/views.py",
     "tests/test_url_import.py",
-    "security/bandit-expected.json",
-    "security/semgrep-expected.json",
+    "security/expected/a01-ssrf.json",
 ]
 
 [a04-password-hashing]
@@ -24,21 +25,19 @@ paths = [
     "app/passwords.py",
     "app/views.py",
     "tests/test_app.py",
-    "security/bandit-expected.json",
-    "security/semgrep-expected.json",
+    "security/expected/a04-password-hashing.json",
 ]
 
 [a05-sqli]
 paths = [
     "app/invoices.py",
     "tests/test_search.py",
-    "security/bandit-expected.json",
-    "security/semgrep-expected.json",
+    "security/expected/a05-sqli.json",
 ]
 
 [a05-xss]
 paths = [
     "app/templates/invoice.html",
     "tests/test_comments.py",
-    "security/semgrep-expected.json",
+    "security/expected/a05-xss.json",
 ]

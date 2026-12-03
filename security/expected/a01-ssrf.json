@@ -1,0 +1,14 @@
+{
+  "semgrep": [
+    {
+      "rule": "python.lang.security.audit.dynamic-urllib-use-detected",
+      "path": "app/views.py"
+    }
+  ],
+  "bandit": [
+    {
+      "rule": "B310",
+      "path": "app/views.py"
+    }
+  ]
+}

@@ -19,8 +19,8 @@ Instead, CI checks out the rules at one pinned commit and runs them from there:
 
 A pinned commit keeps the results repeatable, and lets rule updates follow the same
 14-day cooldown as every other dependency: move the commit by hand, to one at least two
-weeks old, and update `security/semgrep-expected.json` in the same change if the findings
-move. Checked on 2026-12-03.
+weeks old, and update the `semgrep` lists in `security/expected/` in the same change if
+the findings move. Checked on 2026-12-03.
 
 ## Running it locally
 
@@ -35,13 +35,15 @@ configs=(); for d in python/lang/security python/flask/security python/jinja2/se
     html/security; do configs+=(--config "/tmp/semgrep-rules/$d"); done
 uv run semgrep scan --metrics=off "${configs[@]}" --json --output /tmp/semgrep.json \
     app exploits metadata scripts
-uv run python -m scripts.check_findings semgrep /tmp/semgrep.json security/semgrep-expected.json
+uv run python -m scripts.check_findings semgrep /tmp/semgrep.json security/expected
 ```
 
 ## Expected findings
 
-`security/semgrep-expected.json` lists every finding semgrep should report: the planted
-flaws, each with its exercise ID, rule and path (no line number), and a `VULNERABLE (<id>)`
-comment on the line before it in the code. `scripts/check_findings.py` fails CI on any
-finding without that marker or not in the list, and on any listed finding semgrep no longer
-reports. `security/bandit-expected.json` does the same for bandit.
+`security/expected/<id>.json` holds one exercise's planted findings, as
+`{"semgrep": [{"rule", "path"}], "bandit": [{"rule", "path"}]}`: the rule and the file,
+no line number. The file name is the exercise ID, and the code has a `VULNERABLE (<id>)`
+comment on the line before each finding. `scripts/check_findings.py` reads the whole
+directory and fails CI on any finding without that marker or not listed, and on any listed
+finding the scanner no longer reports. One file per exercise keeps each plant and each fix
+to its own file: a fix deletes its exercise's file.

@@ -1,12 +1,18 @@
 """Compare a semgrep or bandit JSON report with the planted findings the lab expects.
 
-    python3 -m scripts.check_findings semgrep <semgrep.json> security/semgrep-expected.json
-    python3 -m scripts.check_findings bandit  <bandit.json>  security/bandit-expected.json
+    python3 -m scripts.check_findings semgrep <semgrep.json> security/expected
+    python3 -m scripts.check_findings bandit  <bandit.json>  security/expected
 
 Run it from the repository root: reported paths are read relative to it.
 
-Each expected finding is {"id", "rule", "path"}: the exercise, the rule (a semgrep rule ID,
-or a bandit test ID such as B324) and the file. No line numbers, so code may move.
+The expected findings live in one file per exercise, security/expected/<id>.json, so that
+planting or fixing one exercise touches only its own file:
+
+    {"semgrep": [{"rule": ..., "path": ...}], "bandit": [{"rule": ..., "path": ...}]}
+
+The exercise ID is the file name. Each finding names the rule (a semgrep rule ID, or a
+bandit test ID such as B324) and the file; no line numbers, so code may move. An exercise
+whose flaw no scanner reports has no file, and a fix deletes its exercise's file.
 
 A reported finding counts only if the line just before it carries a planted-flaw marker,
 ``VULNERABLE (<id>)``. Its key is then (rule, path, id); without a marker it is
@@ -22,6 +28,7 @@ report that scanned nothing. Exit 2 on bad arguments or unreadable input.
 
 import json
 import logging
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -34,7 +41,8 @@ EXIT_OK = 0
 EXIT_MISMATCH = 1
 EXIT_USAGE = 2
 TOOLS = ("semgrep", "bandit")
-EXPECTED_KEYS = frozenset({"id", "rule", "path"})
+FINDING_KEYS = frozenset({"rule", "path"})
+EXERCISE_ID = re.compile(r"a\d{2}(?:-[a-z0-9]+)+")
 ARGC = 4
 
 type Reported = tuple[str, str, int]  # rule, path, line
@@ -57,26 +65,43 @@ def one_line(value: object, limit: int = 300) -> str:
     return " ".join(str(value).split())[:limit]
 
 
-def expected_keys(data: object) -> list[Key]:
-    if not isinstance(data, list):
-        raise InputError("the expected findings must be a JSON list")
+def findings_in(exercise: str, tool: str, data: object) -> list[Key]:
+    """The expected findings for one tool in one exercise's file."""
+    tools = cast("dict[str, object]", data) if isinstance(data, dict) else {}
+    if frozenset(tools) != frozenset(TOOLS):
+        raise InputError(f"{exercise}: the file must be an object with exactly {list(TOOLS)}")
+    entries = tools[tool]
+    if not isinstance(entries, list):
+        raise InputError(f"{exercise}: {tool} must be a JSON list")
     keys: list[Key] = []
-    for entry in cast("list[object]", data):
-        if not isinstance(entry, dict):
-            raise InputError(f"each expected finding must be an object, got {entry!r}")
-        item = cast("dict[str, object]", entry)
-        rule, path, exercise = item.get("rule"), item.get("path"), item.get("id")
+    for entry in cast("list[object]", entries):
+        item = cast("dict[str, object]", entry) if isinstance(entry, dict) else None
+        rule = item.get("rule") if item is not None else None
+        path = item.get("path") if item is not None else None
         if (
-            frozenset(item) != EXPECTED_KEYS
+            item is None
+            or frozenset(item) != FINDING_KEYS
             or not isinstance(rule, str)
             or not isinstance(path, str)
-            or not isinstance(exercise, str)
         ):
             raise InputError(
-                f"each expected finding needs exactly {sorted(EXPECTED_KEYS)}, all strings,"
-                f" got {item!r}"
+                f"{exercise}: each {tool} finding needs exactly {sorted(FINDING_KEYS)}, both"
+                f" strings, got {entry!r}"
             )
         keys.append((rule, path, exercise))
+    return keys
+
+
+def expected_keys(directory: Path, tool: str) -> list[Key]:
+    """Every exercise's expected findings for the tool, from <directory>/<id>.json."""
+    if not directory.is_dir():
+        raise InputError(f"{directory} is not a directory")
+    keys: list[Key] = []
+    for path in sorted(directory.iterdir()):
+        exercise = path.stem
+        if path.suffix != ".json" or not EXERCISE_ID.fullmatch(exercise):
+            raise InputError(f"{path.name} is not <exercise id>.json")
+        keys += findings_in(exercise, tool, load_json(path))
     return keys
 
 
@@ -166,12 +191,14 @@ def compare(
 def main(argv: list[str], root: Path | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
     if len(argv) != ARGC or argv[1] not in TOOLS:
-        LOG.error("usage: python3 -m scripts.check_findings {semgrep|bandit} <report> <expected>")
+        LOG.error(
+            "usage: python3 -m scripts.check_findings {semgrep|bandit} <report> <expected dir>"
+        )
         return EXIT_USAGE
     tool = argv[1]
     try:
         reported, problems = reported_findings(tool, load_json(Path(argv[2])))
-        expected = expected_keys(load_json(Path(argv[3])))
+        expected = expected_keys(Path(argv[3]), tool)
     except InputError as exc:
         LOG.error("%s", exc)
         return EXIT_USAGE
