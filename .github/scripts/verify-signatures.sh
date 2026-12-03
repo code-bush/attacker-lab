@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Verify that commits and fix tags carry a good signature made by one pinned key.
 #
-#   .github/scripts/verify-signatures.sh KEY_FILE FINGERPRINT [REV...]
+#   .github/scripts/verify-signatures.sh [--require-tags] KEY_FILE FINGERPRINT [REV...]
 #
 # KEY_FILE is the public key (security/signing-key.asc) and FINGERPRINT the 40-hex
 # fingerprint of its primary key. The script checks:
@@ -16,18 +16,27 @@
 # expired or revoked key). git's exit status alone is not enough: it is 0 for a good
 # signature from any key gpg holds, trusted or not.
 #
+# It fails closed: if git cannot list the commits (a bad revision) or the tags, it exits 2
+# without judging anything, and it exits 1 if it found no commit to check, or, with
+# --require-tags, no fix tag.
+#
 # This is the signature check the lab relies on. scripts/check_fix_tags.py only checks
 # that a signature is present; it starts no process, so it cannot run gpg.
 #
-# Exit 0 when everything passes, 1 when anything fails, 2 on bad arguments or a key file
-# that does not hold the pinned key.
+# Exit 0 when everything passes, 1 when anything fails or nothing was found to check, 2 on
+# bad arguments, a key file that does not hold the pinned key, or a git command that fails.
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 KEY_FILE FINGERPRINT [REV...]" >&2
+  echo "usage: $0 [--require-tags] KEY_FILE FINGERPRINT [REV...]" >&2
   exit 2
 }
 
+require_tags=false
+if [ "${1:-}" = --require-tags ]; then
+  require_tags=true
+  shift
+fi
 [ "$#" -ge 2 ] || usage
 key_file=$1
 fingerprint=${2^^}
@@ -90,11 +99,31 @@ verify() {
   fi
 }
 
+# Both lists are read in full before anything is judged, so a git failure stops the
+# script here instead of leaving a short list behind.
+if ! commits=$(git rev-list "${revs[@]}" --); then
+  echo "git rev-list failed for: ${revs[*]}" >&2
+  exit 2
+fi
+if ! tags=$(git for-each-ref --format='%(refname) %(objecttype)' 'refs/tags/fix-*'); then
+  echo "git for-each-ref failed" >&2
+  exit 2
+fi
+if [ -z "$commits" ]; then
+  echo "FAIL no commit to check in: ${revs[*]}"
+  exit 1
+fi
+if [ -z "$tags" ] && [ "$require_tags" = true ]; then
+  echo "FAIL no fix-* tag to check"
+  exit 1
+fi
+
 while read -r sha; do
   verify commit "$sha" "$sha"
-done < <(git rev-list "${revs[@]}" --)
+done <<<"$commits"
 
 while read -r ref type; do
+  [ -n "$ref" ] || continue
   name=${ref#refs/tags/}
   if [ "$type" != tag ]; then
     checked=$((checked + 1))
@@ -110,7 +139,7 @@ while read -r ref type; do
     continue
   }
   verify commit "$target" "$target ($name)"
-done < <(git for-each-ref --format='%(refname) %(objecttype)' 'refs/tags/fix-*')
+done <<<"$tags"
 
 echo "$((checked - failed)) of $checked signatures are good and made by $fingerprint"
 [ "$failed" -eq 0 ]

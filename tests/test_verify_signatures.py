@@ -254,3 +254,50 @@ def test_the_committed_key_is_the_one_ci_pins() -> None:
     assert len(fingerprints) == 1, fingerprints
     assert not secret
     assert f"SIGNER_FINGERPRINT: {fingerprints[0]}" in CI.read_text(encoding="utf-8")
+
+
+def test_a_bad_revision_fails_closed(repo: Path, keys: Keys) -> None:
+    """git rev-list fails, so nothing is judged: no "all good" summary, exit 2."""
+    code, out = verify(repo, keys, "no-such-rev")
+    assert code == USAGE, out
+    assert "signatures are good" not in out
+    assert "git rev-list failed" in out
+
+
+def test_outside_a_repository_fails_closed(keys: Keys, tmp_path: Path) -> None:
+    code, out = verify(tmp_path, keys)
+    assert code == USAGE, out
+    assert "signatures are good" not in out
+
+
+def test_nothing_to_check_fails(repo: Path, keys: Keys) -> None:
+    code, out = verify(repo, keys, "main..main")
+    assert code == FAILED
+    assert "no commit to check" in out
+
+
+def test_required_tags_must_exist(repo: Path, keys: Keys) -> None:
+    assert verify(repo, keys, "--require-tags")[0] == USAGE  # the flag goes first
+    with_flag = subprocess.run(
+        [str(SCRIPT), "--require-tags", str(keys.key_file), keys.pinned],
+        cwd=repo,
+        env=keys.env,
+        capture_output=True,
+        text=True,
+        timeout=TIMEOUT,
+        check=False,
+    )
+    assert with_flag.returncode == PASSED, with_flag.stdout + with_flag.stderr
+    git(repo, keys, "tag", "-d", "fix-a01-idor")
+    without = subprocess.run(
+        [str(SCRIPT), "--require-tags", str(keys.key_file), keys.pinned],
+        cwd=repo,
+        env=keys.env,
+        capture_output=True,
+        text=True,
+        timeout=TIMEOUT,
+        check=False,
+    )
+    assert without.returncode == FAILED
+    assert "no fix-* tag to check" in without.stdout
+    assert verify(repo, keys)[0] == PASSED  # without the flag, no tags is fine
