@@ -41,6 +41,7 @@ COMMENTS: tuple[tuple[str, str, str], ...] = (
 
 def admin_password() -> str:
     """The admin's seed password: LAB_ADMIN_PASSWORD if set and not empty, else the default."""
+    # VULNERABLE (a02-default-creds): the admin gets the published default password. Do not copy.
     return os.environ.get(ADMIN_PASSWORD_ENV) or SEED_PASSWORDS["admin"]
 
 
