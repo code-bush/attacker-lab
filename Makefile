@@ -5,9 +5,10 @@
 LAB_PORT ?= 8088
 export LAB_PORT
 
-# Not overridable: the network check inspects what `docker compose` creates, so both must
-# be the same command reading the same project (COMPOSE_PROJECT_NAME, if set).
-COMPOSE := docker compose
+# `docker compose` is written out in every recipe, never through a variable, so it cannot
+# be overridden from the command line or the environment: the network check inspects the
+# project `docker compose` resolves (compose.yaml's name, or COMPOSE_PROJECT_NAME if set),
+# and it must be the same project that gets started.
 PYTHON ?= python3
 
 .PHONY: up down reset logs
@@ -20,25 +21,25 @@ PYTHON ?= python3
 #    Any failure removes the lab.
 up:
 	@$(PYTHON) scripts/check_docker.py engine
-	@if [ -z "$$($(COMPOSE) ps --status running --quiet proxy 2>/dev/null)" ]; then \
+	@if [ -z "$$(docker compose ps --status running --quiet proxy 2>/dev/null)" ]; then \
 		$(PYTHON) scripts/check_port.py "$(LAB_PORT)"; \
 	fi
-	@$(COMPOSE) create --build || { $(COMPOSE) down; exit 1; }
+	@docker compose create --build || { docker compose down; exit 1; }
 	@$(PYTHON) scripts/check_docker.py network || { \
 		echo "Removing the lab: its network is not isolated from this host." >&2; \
-		$(COMPOSE) down; \
+		docker compose down; \
 		exit 1; \
 	}
-	@$(COMPOSE) up --detach --wait || { $(COMPOSE) down; exit 1; }
+	@docker compose up --detach --wait || { docker compose down; exit 1; }
 	@echo "Lab running at http://127.0.0.1:$(LAB_PORT)/"
 
 down:
-	$(COMPOSE) down
+	docker compose down
 
 # Removes the lab's containers and volumes, then starts again from a clean state.
 reset:
-	$(COMPOSE) down --volumes --remove-orphans
+	docker compose down --volumes --remove-orphans
 	$(MAKE) up
 
 logs:
-	$(COMPOSE) logs --follow
+	docker compose logs --follow

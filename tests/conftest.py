@@ -123,8 +123,10 @@ def lab() -> Iterator[Lab]:
         pytest.fail("docker is not on PATH; run `pytest -m 'not docker'` to skip these tests")
     lab = Lab(project=unique_project("lab-test"), port=free_port())
     try:
-        up = lab.compose("up", "--detach", "--build", "--wait", timeout=UP_TIMEOUT)
-        assert up.returncode == 0, f"compose up failed:\n{up.stdout}\n{up.stderr}"
+        # The same path a reader takes, so the engine, port and network gates all run.
+        up = run(["make", "--no-print-directory", "up"], env=lab.env, timeout=UP_TIMEOUT)
+        assert up.returncode == 0, f"make up failed:\n{up.stdout}\n{up.stderr}"
+        assert f"network {lab.project}_lab is isolated" in up.stderr, up.stderr
         yield lab
     finally:
         compose_down(lab.project, lab.env)

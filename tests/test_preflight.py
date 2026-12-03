@@ -171,3 +171,22 @@ def test_make_up_succeeds_with_an_isolated_network(tmp_path: Path) -> None:
     code, output, calls = make_up(tmp_path, "28.0.0", ISOLATED_NETWORK)
     assert code == 0, output
     assert not any(call.startswith("compose down") for call in calls), calls
+
+
+def test_compose_command_cannot_be_overridden() -> None:
+    """A command-line COMPOSE must not split what is checked from what is started."""
+    result = subprocess.run(
+        ["make", "--no-print-directory", "-n", "up", "COMPOSE=docker compose -p other"],
+        cwd=REPO,
+        env=os.environ | {"COMPOSE": "docker compose -p other-env"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "other" not in result.stdout, result.stdout
+    commands = [line for line in result.stdout.splitlines() if "docker compose" in line]
+    for step in ("docker compose create --build", "docker compose up --detach --wait"):
+        assert any(step in line for line in commands), (step, result.stdout)
+    assert "check_docker.py network" in result.stdout

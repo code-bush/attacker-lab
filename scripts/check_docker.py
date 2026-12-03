@@ -1,12 +1,16 @@
 """Docker checks around `make up`. Both fail closed.
 
-    python3 scripts/check_docker.py engine    before start: Docker Engine is new enough
-    python3 scripts/check_docker.py network   after create, before start: lab network isolated
+    python3 scripts/check_docker.py engine    before anything is created: engine is new enough
+    python3 scripts/check_docker.py network   after `compose create`, before start: lab
+                                              network is isolated from the host
 
 The lab network relies on the bridge option `gateway_mode_ipv4: isolated`, added in
 Docker Engine 28.0.0. Without it an internal network still gets an address on the host,
 and containers can reach services the host listens on through it. An older engine does
-not know the option, so the check runs before start and the result is verified after.
+not know the option, so the engine is checked before anything is created, and the
+created network is inspected before any container starts. Both checks resolve the
+project the way `docker compose` does, so COMPOSE_PROJECT_NAME selects the same project
+for the Makefile's compose commands and for this script.
 """
 
 import json
@@ -103,6 +107,7 @@ def check_network() -> int:
     if problem:
         LOG.error("the lab could reach this host: %s", problem)
         return EXIT_FAIL
+    LOG.info("network %s is isolated from this host", name)
     return EXIT_OK
 
 
