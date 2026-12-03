@@ -11,7 +11,11 @@ environment unless a test passes them in ``config``:
 The reader's mailbox (app/mailbox.py) is mailbox.db in the same directory as the database,
 unless a test passes MAILBOX. Uploaded invoice export plugins (app/plugins.py) live in
 plugins/ in that directory too, unless a test passes PLUGIN_DIR.
-- LAB_ADMIN_PASSWORD  the admin's seed password (default in app/seed.py)
+
+- LAB_ADMIN_PASSWORD  the admin's password for a new database; unset, a random one
+                      (app/seed.py), written once to admin-password next to the database.
+                      The app refuses to start if it is a published password or too short.
+                      It goes to init_db only and is never kept in app.config.
 """
 
 import logging
@@ -63,7 +67,6 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
     app.config.from_mapping(
         MAX_CONTENT_LENGTH=64 * 1024,
         DATABASE=os.environ.get("LAB_DATABASE", DEFAULT_DATABASE),
-        ADMIN_PASSWORD=seed.admin_password(),
         # The only hosts the invoice import fetches from (app/url_import.py). In the lab it
         # is unreachable, like everything outside: the app's network has no route out.
         IMPORT_ALLOWED_HOSTS=frozenset({"invoices.example.com"}),
@@ -83,7 +86,8 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
     app.config["ALLOWED_HOSTS"] = security.allowed_hosts(port)
     app.config["ORIGIN"] = f"http://127.0.0.1:{port}"
 
-    db.init_db(setting_str(app, "DATABASE"), setting_str(app, "ADMIN_PASSWORD"))
+    # Only a new database uses it; the password never goes into app.config.
+    db.init_db(setting_str(app, "DATABASE"), seed.admin_password())
     mailbox.init_mailbox(setting_str(app, "MAILBOX"))
 
     # Server-side sessions (app/sessions.py); Flask's signed-cookie sessions are not used.
