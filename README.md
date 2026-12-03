@@ -214,3 +214,9 @@ GitHub starts no workflow run for a push of more than three tags at once, so the
 checked by the `main` run: its signature and fix-tag checks, and the lab test that builds
 each tag, need the tags and fail without them. Re-run that run (Actions, "Re-run all
 jobs") once the tags are pushed. A tag re-pushed on its own later starts its own run.
+
+## Licence
+
+The lab is licensed under the [Apache License, Version 2.0](LICENSE). The planted flaws are
+there to be studied; the licence gives no warranty, and the lab must never run anywhere but
+your own machine.

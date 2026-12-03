@@ -2,6 +2,8 @@
 name = "attacker-lab"
 version = "0.1.0"
 description = "Deliberately vulnerable training lab. Never expose to a network."
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.13"
 # The lab app's own dependencies, installed into the app image from uv.lock.
 dependencies = [
