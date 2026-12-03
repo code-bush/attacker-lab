@@ -23,6 +23,7 @@ from flask import Flask, Request, Response
 from flask.sessions import SecureCookieSession, SessionInterface, SessionMixin
 
 from app.db import get_db
+from app.security import host_allowed
 
 LOG = logging.getLogger("lab.sessions")
 COOKIE_NAME = "lab_session"
@@ -69,7 +70,10 @@ def end_user_sessions(db: sqlite3.Connection, user_id: int) -> None:
 class LabSessionInterface(SessionInterface):
     def open_session(self, app: Flask, request: Request) -> LabSession:
         session_id = request.cookies.get(COOKIE_NAME)
-        if not session_id:
+        # Flask opens the session before any before_request hook, so before the Host check
+        # (refuse_unknown_host). A request for another Host gets an empty session without
+        # the database being touched, and save_session then has nothing to write.
+        if not session_id or not host_allowed(app, request):
             return LabSession()
         now = time.time()
         row = (
@@ -90,9 +94,11 @@ class LabSessionInterface(SessionInterface):
 
     def save_session(self, app: Flask, session: SessionMixin, response: Response) -> None:
         lab_session = cast("LabSession", session)
+        old_id = lab_session.session_id
+        if old_id is None and not lab_session and not lab_session.destroyed:
+            return  # nothing to keep and nothing to delete: no database access at all
         db = get_db()
         now = time.time()
-        old_id = lab_session.session_id
         with db:
             if lab_session.destroyed:
                 if old_id:

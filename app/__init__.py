@@ -56,9 +56,12 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
 
     db.init_db(setting_str(app, "DATABASE"), setting_str(app, "ADMIN_PASSWORD"))
 
-    # Order matters: the Host check runs before anything else reads the request.
     # Server-side sessions (app/sessions.py); Flask's signed-cookie sessions are not used.
+    # Flask opens the session before any hook below runs; for a refused Host it opens an
+    # empty one without touching the database.
     app.session_interface = sessions.LabSessionInterface()
+    # Order matters: the Host check is the first hook, so a refused request reaches no
+    # CSRF check, user lookup or view.
     app.before_request(security.refuse_unknown_host)
     app.before_request(security.check_csrf)
     app.before_request(security.load_user)

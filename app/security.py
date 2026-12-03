@@ -8,10 +8,22 @@ import sqlite3
 from collections.abc import Callable
 from typing import cast
 
-from flask import Response, abort, current_app, g, redirect, request, session, url_for
+from flask import (
+    Flask,
+    Request,
+    Response,
+    abort,
+    current_app,
+    g,
+    redirect,
+    request,
+    session,
+    url_for,
+)
 from flask.typing import ResponseReturnValue
 
 from app.db import get_db
+from app.settings import setting
 
 SECURITY_LOG = logging.getLogger("lab.security")
 CSRF_FIELD = "csrf_token"
@@ -25,12 +37,19 @@ def allowed_hosts(port: int) -> frozenset[str]:
     return frozenset({f"127.0.0.1:{port}", f"localhost:{port}"})
 
 
+def host_allowed(app: Flask, req: Request) -> bool:
+    allowed = setting(app, "ALLOWED_HOSTS")
+    if not isinstance(allowed, frozenset):
+        raise TypeError("config ALLOWED_HOSTS must be a frozenset")
+    return req.headers.get("Host", "").lower() in allowed
+
+
 def refuse_unknown_host() -> Response | None:
     """421 with an empty body for any other Host, so a copy reached through another
     interface, or through DNS rebinding, serves nothing."""
-    host = request.headers.get("Host", "").lower()
-    if host in current_app.config["ALLOWED_HOSTS"]:
+    if host_allowed(current_app, request):
         return None
+    host = request.headers.get("Host", "").lower()
     SECURITY_LOG.warning("event=host_refused host=%r path=%s", host[:100], request.path)
     return Response(b"", status=421, content_type="text/plain")
 

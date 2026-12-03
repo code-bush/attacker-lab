@@ -418,6 +418,36 @@ def test_sessions_expire(app: Flask, kind: str, age: int) -> None:
     assert alice.get("/invoices").status_code == HTTPStatus.FOUND
 
 
+def test_refused_host_with_a_valid_session_touches_no_session_row(
+    app: Flask, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alice = signed_in(app, "alice")
+    stolen = session_cookie(alice)
+    assert stolen
+    with database(app) as conn:
+        before = [tuple(r) for r in conn.execute("SELECT * FROM sessions ORDER BY id_hash")]
+
+    def no_database() -> None:
+        raise AssertionError("the session store was read or written for a refused Host")
+
+    monkeypatch.setattr(sessions, "get_db", no_database)
+    # The cookie goes in by hand: a browser's jar would not send it to another host, but
+    # the point is a request that carries one.
+    raw = app.test_client(use_cookies=False)
+    headers = {"Host": "evil.example:8088", "Cookie": f"{sessions.COOKIE_NAME}={stolen}"}
+    response = raw.get("/invoices", headers=headers)
+    assert response.status_code == HTTPStatus.MISDIRECTED_REQUEST
+    assert response.get_data() == b""
+    assert "Set-Cookie" not in response.headers
+    monkeypatch.undo()
+
+    with database(app) as conn:
+        after = [tuple(r) for r in conn.execute("SELECT * FROM sessions ORDER BY id_hash")]
+    assert after == before
+    # The same cookie still works under the lab's own Host.
+    assert with_cookie(app, stolen).get("/invoices").status_code == HTTPStatus.OK
+
+
 def test_csrf_works_across_requests_in_one_session(app: Flask) -> None:
     alice = signed_in(app, "alice")
     token = alice.csrf("/invoices/1")
