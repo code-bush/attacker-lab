@@ -11,7 +11,7 @@ export LAB_PORT
 # and it must be the same project that gets started.
 PYTHON ?= python3
 
-.PHONY: up down reset logs steal-db mail a03-audit
+.PHONY: up down reset logs steal-db mail a03-audit a09-log
 
 # 1. Docker Engine 28.0.0+ (the lab network's host isolation needs it).
 # 2. The port is free. Skipped while this project's proxy is already running, so a second
@@ -90,3 +90,18 @@ a03-audit:
 	@$(A03_PIP_AUDIT) --format cyclonedx-json --output $(A03_OUT)/sbom.cdx.json || true
 	@uv run python -m scripts.a03_audit check $(A03_OUT)/pins.txt $(A03_OUT)/audit.json \
 		$(A03_OUT)/sbom.cdx.json
+
+# For the a09-logging exercise: replay harmless versions of three earlier attacks against
+# the running lab (a failed sign-in, an ordinary user refused the admin page, the admin
+# opening it), then save the app container's log to build/a09/app.log for
+# exploits/a09-logging.py to read. Like steal-db, it reads from the running container and
+# changes nothing in it but the requests the replay sends.
+A09_OUT := build/a09
+a09-log:
+	@rm -rf $(A09_OUT) && mkdir -p $(A09_OUT)
+	@uv run exploits/a09-logging.py --replay --state $(A09_OUT)/replay.json
+	@docker compose logs --no-log-prefix app > $(A09_OUT)/app.log || { \
+		echo "Could not read the app's log. Is the lab running? Start it with \`make up\`." >&2; \
+		exit 1; \
+	}
+	@echo "Replayed the attacks and saved the app's log to $(A09_OUT)/app.log"

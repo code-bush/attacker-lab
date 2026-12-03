@@ -109,3 +109,10 @@ paths = [
     "tests/test_plugins.py",
     "uv.lock",
 ]
+
+[a09-logging]
+paths = [
+    "app/__init__.py",
+    "app/logs.py",
+    "tests/test_security_log.py",
+]

@@ -45,8 +45,22 @@ def _port_from_env() -> int:
     return int(text)
 
 
+def _console_handler() -> logging.Handler:
+    """The container's log: stderr, which `make logs` and `docker compose logs` show."""
+    console = logging.StreamHandler()
+    # One line for every sign-in, refusal and admin page view drowned out the startup and
+    # error lines, so the security log is kept off the console.
+    # VULNERABLE (a09-logging): drops every lab.security event; nothing records them. Do not copy.
+    console.addFilter(lambda record: not record.name.startswith(security.SECURITY_LOG.name))
+    return console
+
+
 def create_app(config: Mapping[str, object] | None = None) -> Flask:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(name)s %(message)s",
+        handlers=[_console_handler()],
+    )
     app = Flask(__name__)
     app.config.from_mapping(
         MAX_CONTENT_LENGTH=64 * 1024,

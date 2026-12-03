@@ -45,6 +45,7 @@ make reset    # throw away all lab state, then start again from the seed data
 make logs     # follow the containers' logs
 make steal-db # copy the lab's database to stolen/lab.db (for a04-password-hashing)
 make mail     # print the lab mailbox, where password reset links land
+make a09-log  # replay three attacks, save the app's log to build/a09/ (for a09-logging)
 ```
 
 `make steal-db` plays "a copy of the database leaked". It reads the database file out of
@@ -130,11 +131,17 @@ as the posts are published.
 | `a07-lockout` | A07 Authentication Failures | *(not published yet)* |
 | `a07-reset-token` | A07 Authentication Failures | *(not published yet)* |
 | `a07-session-fixation` | A07 Authentication Failures | *(not published yet)* |
+| `a09-logging` | A09 Security Logging and Alerting Failures | *(not published yet)* |
 
 A03 Software Supply Chain Failures has no planted flaw in the app and no exploit script.
 Its material is `exercises/a03/`, the dependency list of a made-up project pinned to old
 releases with known advisories. It is never installed or imported; `make a03-audit` audits
 it and writes a CycloneDX SBOM of it (see [exercises/a03/README.md](exercises/a03/README.md)).
+
+`a09-logging` asks whether the app records attacks at all. Its exploit reads the app's log
+rather than attacking it: `make a09-log` replays a failed sign-in, an ordinary user refused
+the admin page and an admin opening it, then saves the app container's log to
+`build/a09/app.log`; `uv run exploits/a09-logging.py` then looks for an event for each.
 
 Run an exploit against the running lab:
 
