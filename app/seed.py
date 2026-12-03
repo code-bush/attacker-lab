@@ -2,15 +2,23 @@
 
 Every password here is a lab password, published in this repository and good for
 nothing else. Later exercises crack them, so each user has their own.
-Set LAB_ADMIN_PASSWORD before `make up` to give the admin a different one.
+
+The admin is the exception: a published admin password is a default credential. A new
+database gives the admin a random password (app/db.py writes it to a file only the app
+user can read; `make admin-password` prints it), unless LAB_ADMIN_PASSWORD sets one. The
+lab refuses to start if LAB_ADMIN_PASSWORD is a published password or a short one.
 """
 
+import logging
 import os
+import secrets
 import sqlite3
 import time
 from collections.abc import Mapping
 
 from app.passwords import hash_password
+
+LOG = logging.getLogger("lab.seed")
 
 # The name of the environment variable that holds the admin's password, not a password.
 ADMIN_CREDENTIAL_ENV = "LAB_ADMIN_PASSWORD"
@@ -18,8 +26,12 @@ ADMIN_CREDENTIAL_ENV = "LAB_ADMIN_PASSWORD"
 SEED_PASSWORDS: Mapping[str, str] = {
     "alice": "lab-sunshine",
     "bob": "lab-dragon",
+    # The default the lab used to ship for the admin. Never used now; refused if set.
     "admin": "lab-admin-changeme",
 }
+# The reset's minimum (app/views.py MIN_PASSWORD_LENGTH; tests check they agree).
+MIN_ADMIN_PASSWORD_LENGTH = 8
+ADMIN_PASSWORD_BYTES = 16  # secrets.token_urlsafe(16): 22 characters, 128 bits
 USERS: tuple[tuple[str, str, str], ...] = (
     # username, email, role
     ("alice", "alice@brightledger.example", "user"),
@@ -46,9 +58,25 @@ DELEGATIONS: tuple[tuple[str, str], ...] = (
 
 
 def admin_password() -> str:
-    """The admin's seed password: LAB_ADMIN_PASSWORD if set and not empty, else the default."""
-    # VULNERABLE (a02-default-creds): the admin gets the published default password. Do not copy.
-    return os.environ.get(ADMIN_CREDENTIAL_ENV) or SEED_PASSWORDS["admin"]
+    """The admin's password for a new database: LAB_ADMIN_PASSWORD if set and not empty,
+    else a new random one. Raises ValueError, so the app does not start, if
+    LAB_ADMIN_PASSWORD is one of the published passwords or shorter than the minimum."""
+    chosen = os.environ.get(ADMIN_CREDENTIAL_ENV)
+    if not chosen:
+        return secrets.token_urlsafe(ADMIN_PASSWORD_BYTES)
+    # Compared without surrounding whitespace, so a pasted value with a newline is caught.
+    if chosen.strip() in SEED_PASSWORDS.values():
+        LOG.error("event=startup_refused reason=published_admin_secret var=LAB_ADMIN_PASSWORD")
+        raise ValueError(
+            f"{ADMIN_CREDENTIAL_ENV} is a password published with the lab; choose another,"
+            " or unset it for a random one"
+        )
+    if len(chosen) < MIN_ADMIN_PASSWORD_LENGTH:
+        LOG.error("event=startup_refused reason=short_admin_secret var=LAB_ADMIN_PASSWORD")
+        raise ValueError(
+            f"{ADMIN_CREDENTIAL_ENV} must have at least {MIN_ADMIN_PASSWORD_LENGTH} characters"
+        )
+    return chosen
 
 
 def _insert(conn: sqlite3.Connection, sql: str, params: tuple[object, ...]) -> int:

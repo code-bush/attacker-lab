@@ -18,7 +18,7 @@ from flask import Flask
 from flask.testing import FlaskClient
 from werkzeug.test import TestResponse
 
-from app import BANNER, create_app, mailbox, seed, sessions
+from app import BANNER, create_app, db, mailbox, seed, sessions
 from app.passwords import hash_password, verify_password
 from app.settings import setting_str
 from app.views import LOGIN_FAILED, PAYMENT_REFUSED, RESET_SENT
@@ -77,10 +77,19 @@ def database(app: Flask) -> Generator[sqlite3.Connection]:
         conn.close()
 
 
+def password_of(app: Flask, username: str) -> str:
+    """A seeded user's password: the published one, or for the admin the random one the
+    app wrote next to the database."""
+    if username != "admin":
+        return seed.SEED_PASSWORDS[username]
+    path = db.admin_password_path(setting_str(app, "DATABASE"))
+    return path.read_text(encoding="utf-8").strip()
+
+
 def signed_in(app: Flask, username: str) -> LabClient:
     client = app.test_client()
     assert isinstance(client, LabClient)
-    password = seed.SEED_PASSWORDS[username]
+    password = password_of(app, username)
     assert client.login(username, password).status_code == HTTPStatus.FOUND
     return client
 
@@ -460,9 +469,16 @@ def test_admin_password_comes_from_the_environment(
     assert _harness.admin_password() == "lab-admin-from-env"
 
 
-def test_admin_password_defaults_to_the_seed(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_admin_password_is_random_without_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.delenv(seed.ADMIN_CREDENTIAL_ENV, raising=False)
-    assert seed.admin_password() == seed.SEED_PASSWORDS["admin"]
+    first, second = seed.admin_password(), seed.admin_password()
+    # Compared outside the assert, so a failure prints no password.
+    published, repeated = first == seed.SEED_PASSWORDS["admin"], first == second
+    assert not published
+    assert not repeated
+    # The exploit scripts still try the published default: the attacker's guess.
     assert _harness.admin_password() == seed.SEED_PASSWORDS["admin"]
     assert seed.SEED_PASSWORDS["admin"] == _harness.SEED_ADMIN_PASSWORD
 

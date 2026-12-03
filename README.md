@@ -45,6 +45,7 @@ make reset    # throw away all lab state, then start again from the seed data
 make logs     # follow the containers' logs
 make steal-db # copy the lab's database to stolen/lab.db (for a04-password-hashing)
 make mail     # print the lab mailbox, where password reset links land
+make admin-password # print the admin's password, made at random on first start
 make a09-log  # replay three attacks, save the app's log to build/a09/ (for a09-logging)
 ```
 
@@ -100,11 +101,14 @@ below); the proxy, which runs no lab code, is the one container on a normal netw
 |----------|----------------------|-------|
 | `alice`  | `lab-sunshine`       | user  |
 | `bob`    | `lab-dragon`         | user  |
-| `admin`  | `lab-admin-changeme` | admin |
+| `admin`  | random, see below    | admin |
 
-These passwords are published here and are good for nothing but this lab. To give the
-admin another password, set it before the first start or a reset:
-`LAB_ADMIN_PASSWORD=... make reset`. The exploit scripts read the same variable.
+These passwords are published here and are good for nothing but this lab. The admin has
+no published password: the first start (and every `make reset`) gives it a random one,
+which `make admin-password` prints. To choose it yourself, set it before the first start
+or a reset: `LAB_ADMIN_PASSWORD=... make reset`. The lab refuses to start if that is one of
+the passwords above, `lab-admin-changeme` (the default it used to ship), or shorter than 8
+characters. The exploit scripts read the same variable.
 
 The lab sends no email. Messages the app would send, such as password reset links, land in
 a mailbox that stands for the users' inboxes: a file of its own, `mailbox.db`, next to the

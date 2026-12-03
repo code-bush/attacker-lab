@@ -11,7 +11,7 @@ export LAB_PORT
 # and it must be the same project that gets started.
 PYTHON ?= python3
 
-.PHONY: up down reset logs steal-db mail a03-audit a09-log
+.PHONY: up down reset logs steal-db mail admin-password a03-audit a09-log
 
 # 1. Docker Engine 28.0.0+ (the lab network's host isolation needs it).
 # 2. The port is free. Skipped while this project's proxy is already running, so a second
@@ -68,6 +68,15 @@ mail: export MAIL_SCRIPT = import sys; from app import mailbox; sys.exit(mailbox
 mail:
 	@docker compose exec -T app python -c "$$MAIL_SCRIPT" /data/mailbox.db || { \
 		echo "Could not read the mailbox. Is the lab running? Start it with \`make up\`." >&2; \
+		exit 1; \
+	}
+
+# The admin's password, made at random when the database was created (or LAB_ADMIN_PASSWORD
+# if you set one). The app wrote it to /data/admin-password, readable only by the app user;
+# this prints it from the running app container and changes nothing.
+admin-password:
+	@docker compose exec -T app cat /data/admin-password || { \
+		echo "Could not read the admin password. Is the lab running? Start it with \`make up\`." >&2; \
 		exit 1; \
 	}
 
