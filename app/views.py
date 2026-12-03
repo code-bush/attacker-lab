@@ -22,6 +22,7 @@ from werkzeug.wrappers import Response as BaseResponse
 
 from app import sessions
 from app.db import get_db
+from app.invoices import get_invoice
 from app.passwords import DUMMY_HASH, hash_password, verify_password
 from app.security import (
     SECURITY_LOG,
@@ -123,21 +124,9 @@ def logout() -> BaseResponse:
 
 
 def visible_invoice(invoice_id: int) -> sqlite3.Row:
-    """The invoice if the signed-in user may see it: its owner, or an admin. Else 404."""
-    user = current_user()
-    invoice = (
-        get_db()
-        .execute(
-            "SELECT i.id, i.owner_id, i.number, i.customer, i.amount_cents, i.status, i.issued_on,"
-            " u.username AS owner FROM invoices i JOIN users u ON u.id = i.owner_id WHERE i.id = ?",
-            (invoice_id,),
-        )
-        .fetchone()
-    )
+    """The invoice for the invoice and comment pages, or 404."""
+    invoice = get_invoice(get_db(), invoice_id)
     if invoice is None:
-        abort(404)
-    if invoice["owner_id"] != user["id"] and user["role"] != "admin":
-        SECURITY_LOG.warning("event=access_denied user_id=%d invoice_id=%d", user["id"], invoice_id)
         abort(404)
     return invoice
 

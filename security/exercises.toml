@@ -1,6 +1,13 @@
 # The files each exercise's fix may change. A fix commit (branch fix/<id>, tag fix-<id>)
 # touches only the paths listed under its ID, so `git diff main fix-<id>` is that one fix.
 
+[a01-idor]
+paths = [
+    "app/invoices.py",
+    "app/views.py",
+    "tests/test_app.py",
+]
+
 [a04-password-hashing]
 paths = [
     "app/passwords.py",
