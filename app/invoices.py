@@ -7,14 +7,18 @@ COLUMNS = "i.id, i.number, i.customer, i.amount_cents, i.status, i.issued_on, u.
 TABLES = "invoices i JOIN users u ON u.id = i.owner_id"
 
 
-def get_invoice(db: sqlite3.Connection, invoice_id: int) -> sqlite3.Row | None:
-    """The invoice with this ID and its owner's username, or None if there is none."""
+def get_invoice(db: sqlite3.Connection, invoice_id: int, user: sqlite3.Row) -> sqlite3.Row | None:
+    """The invoice with this ID and its owner's username, if ``user`` may see it: they own
+    it, or they are an admin. None otherwise, exactly as for an invoice that does not exist,
+    so nobody can tell "not yours" from "no such invoice".
+
+    The ownership rule is part of the query, so every caller gets it.
+    """
     return db.execute(
         "SELECT i.id, i.owner_id, i.number, i.customer, i.amount_cents, i.status, i.issued_on,"
         " u.username AS owner FROM invoices i JOIN users u ON u.id = i.owner_id"
-        # VULNERABLE (a01-idor): looks the invoice up by ID alone, whoever asks. Do not copy.
-        " WHERE i.id = ?",
-        (invoice_id,),
+        " WHERE i.id = ? AND (i.owner_id = ? OR ? = 'admin')",
+        (invoice_id, user["id"], user["role"]),
     ).fetchone()
 
 
