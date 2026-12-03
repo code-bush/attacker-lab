@@ -89,23 +89,19 @@ signed by GitHub's key, so `main` advances only by locally signed commits.
 is on `main`'s first-parent history, not necessarily its tip), and the branch `fixed` has
 every fix applied.
 
-Push the tags first, then the branches:
+Push the tags on their own first, then the branches, as two separate pushes:
 
 ```console
 git push origin 'refs/tags/fix-*:refs/tags/fix-*'
 git push origin main fixed
 ```
 
-or everything at once:
-
-```console
-git push --atomic origin main fixed 'refs/tags/fix-*:refs/tags/fix-*'
-```
-
-GitHub creates no tag push events when more than three tags are pushed at once. With the
-tags pushed first or in the same push, the first runs of `main` and `fixed` find every tag
-present, and `main`'s run checks them all: its signature and fix-tag checks, and the lab
-test that builds each tag. A tag re-pushed on its own later starts its own run.
+GitHub creates no push events at all for a push that carries more than three tags, and
+that includes any branch in the same push. Never push the branches together with the
+tags: CI would not run for them. The first push, of the tags alone, starts no run. The
+second starts the runs of `main` and `fixed`, which find every tag present, and `main`'s
+run checks them all: its signature and fix-tag checks, and the lab test that builds each
+tag. A tag re-pushed on its own later starts its own run.
 
 Before announcing the repository, enable in its settings:
 
