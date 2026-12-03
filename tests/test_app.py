@@ -403,18 +403,6 @@ def with_cookie(app: Flask, value: str) -> LabClient:
     return client
 
 
-def test_session_id_changes_at_login(client: LabClient) -> None:
-    client.get("/login")
-    before = session_cookie(client)
-    assert before
-    client.login("alice", seed.SEED_PASSWORDS["alice"])
-    after = session_cookie(client)
-    assert after
-    assert after != before
-    # The pre-login ID is gone on the server, not just replaced in this browser.
-    assert with_cookie(client.application, before).get("/invoices").status_code == HTTPStatus.FOUND
-
-
 def test_session_ids_are_stored_hashed(app: Flask, client: LabClient) -> None:
     client.login("alice", seed.SEED_PASSWORDS["alice"])
     value = session_cookie(client)

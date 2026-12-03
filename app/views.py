@@ -82,10 +82,9 @@ def login() -> ResponseReturnValue:
         db.execute(
             "UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?", (user["id"],)
         )
-    # A new session at sign-in: nothing from before carries over, and a session ID an
-    # attacker planted before sign-in is thrown away.
+    # Nothing from before sign-in carries over.
     session.clear()
-    sessions.rotate(session)
+    # VULNERABLE (a07-session-fixation): signs in under the session ID from before. Do not copy.
     session["user_id"] = user["id"]
     csrf_token()
     SECURITY_LOG.info("event=login_ok user_id=%d", user["id"])

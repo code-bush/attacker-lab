@@ -58,3 +58,9 @@ paths = [
     "app/views.py",
     "tests/test_reset_token.py",
 ]
+
+[a07-session-fixation]
+paths = [
+    "app/views.py",
+    "tests/test_session_fixation.py",
+]
