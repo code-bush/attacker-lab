@@ -19,7 +19,7 @@ import re
 
 # Runs the docker CLI with an argument list and no shell. The only variable argument is the
 # network name read from `docker compose config`; compose limits project names to [a-z0-9_-].
-import subprocess  # nosec B404  # see the comment above
+import subprocess  # nosec B404  # see the comment above. TODO(issue): bandit B404: check_docker.py imports subprocess to run the docker CLI
 import sys
 from typing import Any
 
@@ -84,7 +84,7 @@ def network_problem(network: dict[str, Any]) -> str | None:
 
 
 def docker(*args: str) -> str:
-    result = subprocess.run(  # nosec B603 B607  # list args, no shell; docker found on PATH
+    result = subprocess.run(  # nosec B603 B607  # list args, no shell; docker found on PATH. TODO(issue): bandit B603 B607: check_docker.py runs docker from PATH with an argument list
         ["docker", *args], capture_output=True, text=True, timeout=60, check=False
     )
     if result.returncode != 0:

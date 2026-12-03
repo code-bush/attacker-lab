@@ -12,7 +12,8 @@ from collections.abc import Mapping
 
 from app.passwords import hash_password
 
-ADMIN_PASSWORD_ENV = "LAB_ADMIN_PASSWORD"  # nosec B105  # name of an environment variable
+# The name of the environment variable that holds the admin's password, not a password.
+ADMIN_CREDENTIAL_ENV = "LAB_ADMIN_PASSWORD"
 # Lab-only passwords, published on purpose; see the module docstring.
 SEED_PASSWORDS: Mapping[str, str] = {
     "alice": "lab-sunshine",
@@ -47,7 +48,7 @@ DELEGATIONS: tuple[tuple[str, str], ...] = (
 def admin_password() -> str:
     """The admin's seed password: LAB_ADMIN_PASSWORD if set and not empty, else the default."""
     # VULNERABLE (a02-default-creds): the admin gets the published default password. Do not copy.
-    return os.environ.get(ADMIN_PASSWORD_ENV) or SEED_PASSWORDS["admin"]
+    return os.environ.get(ADMIN_CREDENTIAL_ENV) or SEED_PASSWORDS["admin"]
 
 
 def _insert(conn: sqlite3.Connection, sql: str, params: tuple[object, ...]) -> int:

@@ -448,7 +448,7 @@ def test_seed_passwords_are_lab_only() -> None:
 def test_admin_password_comes_from_the_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv(seed.ADMIN_PASSWORD_ENV, "lab-admin-from-env")
+    monkeypatch.setenv(seed.ADMIN_CREDENTIAL_ENV, "lab-admin-from-env")
     app = create_app({"DATABASE": str(tmp_path / "lab.db"), "LAB_PORT": PORT})
     app.test_client_class = LabClient
     client = app.test_client()
@@ -461,7 +461,7 @@ def test_admin_password_comes_from_the_environment(
 
 
 def test_admin_password_defaults_to_the_seed(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv(seed.ADMIN_PASSWORD_ENV, raising=False)
+    monkeypatch.delenv(seed.ADMIN_CREDENTIAL_ENV, raising=False)
     assert seed.admin_password() == seed.SEED_PASSWORDS["admin"]
     assert _harness.admin_password() == seed.SEED_PASSWORDS["admin"]
     assert seed.SEED_PASSWORDS["admin"] == _harness.SEED_ADMIN_PASSWORD

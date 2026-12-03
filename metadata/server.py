@@ -14,9 +14,9 @@ LOG = logging.getLogger("metadata")
 # the internal lab network and publishes no port. Port 80 matches a real metadata
 # endpoint; compose lowers net.ipv4.ip_unprivileged_port_start so a non-root user can
 # bind it without any capability.
-BIND = ("0.0.0.0", 80)  # nosec B104  # container's own namespace; internal network, never published
+BIND = ("0.0.0.0", 80)  # nosec B104  # container's own namespace; internal network, never published. TODO(issue): bandit B104: the fake metadata service binds every interface of its own container
 ROLE = "lab-role"
-FAKE_TOKEN = "EXAMPLE-SESSION-TOKEN-NOT-A-REAL-CREDENTIAL"  # nosec B105  # fake on purpose, says so
+FAKE_TOKEN = "EXAMPLE-SESSION-TOKEN-NOT-A-REAL-CREDENTIAL"  # nosec B105  # fake on purpose, says so. TODO(issue): bandit B105: the fake metadata service hands out a fake session token on purpose
 CREDENTIALS = {
     "Code": "Success",
     "Type": "AWS-HMAC",
