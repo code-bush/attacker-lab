@@ -116,6 +116,7 @@ as the posts are published.
 | `a01-ssrf` | A01 Broken Access Control | *(not published yet)* |
 | `a04-password-hashing` | A04 Cryptographic Failures | *(not published yet)* |
 | `a05-sqli` | A05 Injection | *(not published yet)* |
+| `a05-xss` | A05 Injection | *(not published yet)* |
 
 Run an exploit against the running lab:
 

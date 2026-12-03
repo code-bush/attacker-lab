@@ -12,7 +12,8 @@
 <h2>Comments</h2>
 <ul class="comments">
 {% for comment in comments %}
-  <li><strong>{{ comment['username'] }}</strong>: {{ comment['body'] }}</li>
+  {# VULNERABLE (a05-xss): marks each comment safe, so its HTML reaches the page as markup. Do not copy. #}
+  <li><strong>{{ comment['username'] }}</strong>: {{ comment['body']|safe }}</li>
 {% else %}
   <li>No comments yet.</li>
 {% endfor %}

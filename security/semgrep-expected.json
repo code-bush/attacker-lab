@@ -18,5 +18,10 @@
     "id": "a05-sqli",
     "rule": "python.lang.security.audit.formatted-sql-query",
     "path": "app/invoices.py"
+  },
+  {
+    "id": "a05-xss",
+    "rule": "python.flask.security.xss.audit.template-unescaped-with-safe",
+    "path": "app/templates/invoice.html"
   }
 ]

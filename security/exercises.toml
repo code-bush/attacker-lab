@@ -35,3 +35,10 @@ paths = [
     "security/bandit-expected.json",
     "security/semgrep-expected.json",
 ]
+
+[a05-xss]
+paths = [
+    "app/templates/invoice.html",
+    "tests/test_comments.py",
+    "security/semgrep-expected.json",
+]

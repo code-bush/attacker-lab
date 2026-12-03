@@ -236,3 +236,17 @@ def test_rejects_bad_arguments_and_input(root: Path) -> None:
     assert check_findings.main(["check_findings", "pylint", missing, missing]) == USAGE
     assert run_check(root, "semgrep", {"not": "semgrep"}, []) == USAGE
     assert run_check(root, "bandit", {"not": "bandit"}, []) == USAGE
+
+
+def test_markers_are_found_in_jinja_comments(tmp_path: Path) -> None:
+    """A template's marker is a Jinja comment, which never reaches the rendered page."""
+    template = tmp_path / "page.html"
+    template.write_text(
+        "<ul>\n"
+        "  {# VULNERABLE (a05-xss): rendered as raw HTML. Do not copy. #}\n"
+        "  <li>{{ body|safe }}</li>\n"
+        "</ul>\n"
+    )
+    assert markers.marker_before(template, 3) == "a05-xss"
+    assert markers.marker_before(template, 2) is None
+    assert markers.marker_ids(template) == {"a05-xss"}

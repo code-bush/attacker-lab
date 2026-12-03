@@ -244,15 +244,13 @@ def test_search_finds_your_invoices_by_customer_or_number(app: Flask) -> None:
     assert "INV-1002" in everything
 
 
-def test_comments_are_stored_and_escaped(app: Flask) -> None:
+def test_comments_are_stored_and_shown(app: Flask) -> None:
     alice = signed_in(app, "alice")
     token = alice.csrf("/invoices/1")
-    body = "<script>alert('x')</script> paid?"
+    body = "Paid in full on the 3rd, thanks."
     response = alice.post("/invoices/1/comments", data={"body": body, "csrf_token": token})
     assert response.status_code == HTTPStatus.FOUND
-    page = alice.get("/invoices/1").get_data(as_text=True)
-    assert "&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt; paid?" in page
-    assert "<script>alert" not in page
+    assert body in alice.get("/invoices/1").get_data(as_text=True)
 
 
 def reset_link(app: Flask, email: str) -> str:
