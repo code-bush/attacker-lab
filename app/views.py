@@ -1,5 +1,5 @@
 """Brightledger's pages: sign-in, invoices and their search, comments, payments, URL import,
-password reset and admin."""
+statements, password reset and admin."""
 
 import http.client
 import re
@@ -23,7 +23,7 @@ from flask import (
 from flask.typing import ResponseReturnValue
 from werkzeug.wrappers import Response as BaseResponse
 
-from app import mailbox, plugins, sessions
+from app import mailbox, plugins, sessions, statements
 from app.db import get_db
 from app.invoices import get_invoice, search_invoices
 from app.passwords import DUMMY_HASH, hash_password, verify_password
@@ -233,6 +233,30 @@ def pay_invoice(invoice_id: int) -> ResponseReturnValue:
         amount_cents,
     )
     return redirect(url_for("lab.invoice", invoice_id=inv["id"]))
+
+
+@bp.get("/statements/<username>")
+@login_required
+def statement(username: str) -> ResponseReturnValue:
+    """A user's statement, for them, an admin, or a delegate whose link names the
+    delegation (?delegation=<id>). Anyone else, or an unknown name, gets 403."""
+    db = get_db()
+    viewer = current_user()
+    owner = statements.owner_named(db, username)
+    delegation = request.args.get("delegation", "")
+    if owner is None or not statements.may_read(db, viewer, owner["id"], delegation):
+        SECURITY_LOG.warning(
+            "event=access_denied user=%s path=%s", viewer["username"], request.path
+        )
+        abort(403)
+    rows = statements.invoices_of(db, owner["id"])
+    return render_template(
+        "statement.html",
+        owner=owner,
+        invoices=rows,
+        total_cents=sum(row["amount_cents"] for row in rows),
+        shared=statements.shared_with(db, viewer["id"]),
+    )
 
 
 @bp.post("/invoices/import")

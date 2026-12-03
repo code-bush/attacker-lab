@@ -13,6 +13,7 @@
     <nav>
       {% if g.user %}
         <a href="{{ url_for('lab.invoices') }}">Invoices</a>
+        <a href="{{ url_for('lab.statement', username=g.user['username']) }}">Statement</a>
         {% if g.user['role'] == 'admin' %}<a href="{{ url_for('lab.admin') }}">Admin</a>{% endif %}
         <span class="who">Signed in as {{ g.user['username'] }}</span>
         <form method="post" action="{{ url_for('lab.logout') }}" class="inline">

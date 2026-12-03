@@ -148,6 +148,8 @@ PAGES: list[tuple[str | None, str, str | None, HTTPStatus]] = [
         "alice",
         HTTPStatus.NOT_FOUND,
     ),
+    ("/statements/<username>", "/statements/alice", "alice", HTTPStatus.OK),
+    ("/statements/<username>", "/statements/bob", "alice", HTTPStatus.FORBIDDEN),
     ("/admin", "/admin", "admin", HTTPStatus.OK),
     ("/admin", "/admin", "alice", HTTPStatus.FORBIDDEN),
     ("/admin/plugins", "/admin/plugins", "admin", HTTPStatus.OK),

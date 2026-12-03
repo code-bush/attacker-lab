@@ -38,6 +38,11 @@ COMMENTS: tuple[tuple[str, str, str], ...] = (
     ("INV-2001", "bob", "Payment promised by the end of the month."),
 )
 
+DELEGATIONS: tuple[tuple[str, str], ...] = (
+    # owner, delegate: alice lets bob read her statement. Nobody has delegated to alice.
+    ("alice", "bob"),
+)
+
 
 def admin_password() -> str:
     """The admin's seed password: LAB_ADMIN_PASSWORD if set and not empty, else the default."""
@@ -75,4 +80,9 @@ def seed(conn: sqlite3.Connection, admin_pw: str) -> None:
         conn.execute(
             "INSERT INTO comments (invoice_id, author_id, body, created_at) VALUES (?, ?, ?, ?)",
             (invoice_ids[number], user_ids[author], body, now),
+        )
+    for owner, delegate in DELEGATIONS:
+        conn.execute(
+            "INSERT INTO delegations (owner_id, delegate_id) VALUES (?, ?)",
+            (user_ids[owner], user_ids[delegate]),
         )

@@ -56,3 +56,12 @@ CREATE TABLE payments (
     discount_code TEXT,                         -- NULL when none was given
     paid_at       REAL    NOT NULL              -- Unix time
 );
+
+-- A delegation: the owner lets the delegate read the owner's statement (/statements/<owner>),
+-- as a business lets its bookkeeper. Links to a delegated statement carry the delegation ID.
+CREATE TABLE delegations (
+    id          INTEGER PRIMARY KEY,
+    owner_id    INTEGER NOT NULL REFERENCES users (id),
+    delegate_id INTEGER NOT NULL REFERENCES users (id),
+    UNIQUE (owner_id, delegate_id)
+);

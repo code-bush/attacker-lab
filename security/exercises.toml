@@ -116,3 +116,9 @@ paths = [
     "app/logs.py",
     "tests/test_security_log.py",
 ]
+
+[a10-fail-open]
+paths = [
+    "app/statements.py",
+    "tests/test_statements.py",
+]

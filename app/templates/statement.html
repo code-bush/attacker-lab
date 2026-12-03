@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Statement for {{ owner['username'] }}{% endblock %}
+{% block content %}
+<h1>Statement for {{ owner['username'] }}</h1>
+<table>
+  <thead><tr><th>Number</th><th>Customer</th><th>Amount</th><th>Status</th><th>Issued</th></tr></thead>
+  <tbody>
+  {% for inv in invoices %}
+    <tr>
+      <td class="number">{{ inv['number'] }}</td>
+      <td class="customer">{{ inv['customer'] }}</td>
+      <td>£{{ '%.2f' % (inv['amount_cents'] / 100) }}</td>
+      <td>{{ inv['status'] }}</td>
+      <td>{{ inv['issued_on'] }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="5">No invoices yet.</td></tr>
+  {% endfor %}
+  </tbody>
+  <tfoot><tr><th colspan="2">Total</th><td>£{{ '%.2f' % (total_cents / 100) }}</td><td colspan="2"></td></tr></tfoot>
+</table>
+<h2>Statements shared with you</h2>
+<ul>
+{% for grant in shared %}
+  <li><a href="{{ url_for('lab.statement', username=grant['username'], delegation=grant['id']) }}">{{ grant['username'] }}</a></li>
+{% else %}
+  <li>Nobody has shared a statement with you.</li>
+{% endfor %}
+</ul>
+{% endblock %}
