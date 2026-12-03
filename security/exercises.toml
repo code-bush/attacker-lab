@@ -51,3 +51,10 @@ paths = [
     "tests/conftest.py",
     "tests/test_lockout.py",
 ]
+
+[a07-reset-token]
+paths = [
+    "app/schema.sql",
+    "app/views.py",
+    "tests/test_reset_token.py",
+]

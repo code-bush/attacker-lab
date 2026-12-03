@@ -5,6 +5,7 @@ import re
 import sqlite3
 import sys
 import threading
+import time
 from collections.abc import Callable, Generator, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
@@ -280,9 +281,6 @@ def test_password_reset(app: Flask, client: LabClient) -> None:
         client.login("alice", seed.SEED_PASSWORDS["alice"]).status_code == HTTPStatus.UNAUTHORIZED
     )
     assert client.login("alice", new_password).status_code == HTTPStatus.FOUND
-    with database(app) as conn:
-        stored = conn.execute("SELECT token_hash FROM password_resets").fetchone()["token_hash"]
-    assert path.rsplit("/", 1)[1] != stored, "reset tokens are stored in the clear"
 
 
 def test_reset_for_unknown_user_says_the_same(app: Flask, client: LabClient) -> None:
@@ -292,17 +290,34 @@ def test_reset_for_unknown_user_says_the_same(app: Flask, client: LabClient) -> 
     assert mailbox.messages(setting_str(app, "MAILBOX")) == []
 
 
+def test_resets_in_the_same_second_answer_as_always(
+    app: Flask, client: LabClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two users, and one user twice, asking in the same second: every request gets the
+    same answer as a request for an unknown user, never an error that only real accounts
+    can cause. (Which account such a link resets is tests/test_reset_token.py's business.)"""
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    token = client.csrf("/reset")
+    asked = ("alice", "bob", "bob", "nobody")
+    for username in asked:
+        response = client.post("/reset", data={"username": username, "csrf_token": token})
+        assert response.status_code == HTTPStatus.FOUND, username
+        assert RESET_SENT in client.get("/reset").get_data(as_text=True)
+
+
 def test_reset_mail_goes_to_the_mailbox_not_the_database(app: Flask, client: LabClient) -> None:
     client.post("/reset", data={"username": "bob", "csrf_token": client.csrf("/reset")})
     path = reset_link(app, "bob@brightledger.example")
     lab_db = Path(setting_str(app, "DATABASE"))
     assert Path(setting_str(app, "MAILBOX")) == lab_db.with_name("mailbox.db")
-    # A leaked lab.db (make steal-db) holds no mailbox and no live reset link.
+    # A leaked lab.db (make steal-db) holds no mailbox and no reset mail. (Whether it holds
+    # the token itself is a07-reset-token's business: tests/test_reset_token.py.)
     with database(app) as conn:
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
         dump = "\n".join(conn.iterdump())
     assert not tables & {"outbox", "messages"}
-    assert path.rsplit("/", 1)[1] not in dump
+    assert path not in dump
 
 
 def test_mailbox_prints_every_message(app: Flask, capsys: pytest.CaptureFixture[str]) -> None:
@@ -597,14 +612,15 @@ def test_make_mail_shows_reset_links_that_a_stolen_database_lacks(lab: Lab) -> N
     with httpx.Client(base_url=f"http://127.0.0.1:{lab.port}", timeout=10) as client:
         match = CSRF.search(client.get("/reset").text)
         assert match
-        data = {"username": "alice", "csrf_token": match[1]}
+        # bob: the account a07-reset-token attacks, so a link left open here is his too.
+        data = {"username": "bob", "csrf_token": match[1]}
         assert client.post("/reset", data=data).status_code == HTTPStatus.FOUND
     mail = run(["make", "--no-print-directory", "mail"], env=lab.env)
     assert mail.returncode == 0, f"make mail failed:\n{mail.stdout}\n{mail.stderr}"
-    assert "To: alice@brightledger.example" in mail.stdout
+    assert "To: bob@brightledger.example" in mail.stdout
     links = RESET_LINK.findall(mail.stdout)
     assert links, mail.stdout
     steal = run(["make", "--no-print-directory", "steal-db"], env=lab.env)
     assert steal.returncode == 0, f"make steal-db failed:\n{steal.stdout}\n{steal.stderr}"
     stolen = STOLEN_DB.read_bytes()
-    assert all(link.rsplit("/", 1)[1].encode() not in stolen for link in links)
+    assert all(link.encode() not in stolen for link in links)
