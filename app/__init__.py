@@ -66,6 +66,9 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
         MAX_CONTENT_LENGTH=64 * 1024,
         DATABASE=os.environ.get("LAB_DATABASE", DEFAULT_DATABASE),
         ADMIN_PASSWORD=seed.admin_password(),
+        # The only hosts the invoice import fetches from (app/url_import.py). In the lab it
+        # is unreachable, like everything outside: the app's network has no route out.
+        IMPORT_ALLOWED_HOSTS=frozenset({"invoices.example.com"}),
     )
     if config is not None:
         app.config.from_mapping(config)

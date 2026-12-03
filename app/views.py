@@ -1,12 +1,11 @@
 """Brightledger's pages: sign-in, invoices and their search, comments, payments, URL import,
 statements, password reset and admin."""
 
-import http.client
 import re
 import sqlite3
 import time
-import urllib.request
 from pathlib import Path
+from typing import cast
 
 from flask import (
     Blueprint,
@@ -23,7 +22,7 @@ from flask import (
 from flask.typing import ResponseReturnValue
 from werkzeug.wrappers import Response as BaseResponse
 
-from app import mailbox, plugins, sessions, statements
+from app import mailbox, plugins, sessions, statements, url_import
 from app.db import get_db
 from app.invoices import get_invoice, search_invoices
 from app.passwords import DUMMY_HASH, hash_password, verify_password
@@ -41,7 +40,7 @@ from app.security import (
     current_user,
     login_required,
 )
-from app.settings import setting_str
+from app.settings import setting, setting_str
 
 bp = Blueprint("lab", __name__)
 
@@ -49,8 +48,6 @@ RESET_TOKEN_SECONDS = 15 * 60
 MIN_PASSWORD_LENGTH = 8
 MAX_COMMENT_LENGTH = 2000
 MAX_SEARCH_LENGTH = 200
-MAX_IMPORT_BYTES = 64 * 1024
-IMPORT_TIMEOUT_SECONDS = 5
 IMPORT_FAILED = "Could not import an invoice from that URL."
 LOGIN_FAILED = "Wrong username or password, or the account is locked for a while."
 RESET_SENT = "If that account exists, a reset link is on its way."
@@ -268,20 +265,25 @@ def statement(username: str) -> ResponseReturnValue:
 @bp.post("/invoices/import")
 @login_required
 def import_invoice() -> ResponseReturnValue:
-    """Fetch an invoice from a URL and show what came back."""
+    """Fetch an invoice from an allowlisted HTTPS URL (app/url_import.py) and show it."""
     url = request.form.get("url", "").strip()
     try:
-        # Any scheme urllib knows, file:// included, to any host, internal ones too.
-        # VULNERABLE (a01-ssrf): fetches any URL it is given. Do not copy.
-        with urllib.request.urlopen(url, timeout=IMPORT_TIMEOUT_SECONDS) as response:
-            body: bytes = response.read(MAX_IMPORT_BYTES)
-    except (OSError, ValueError, http.client.HTTPException) as exc:
-        SECURITY_LOG.warning("event=import_failed error=%s", type(exc).__name__)
+        body = url_import.fetch(url, import_allowed_hosts())
+    except url_import.ImportRefusedError as exc:
+        # The reason goes to the log only. The user gets one generic error, whatever it was.
+        SECURITY_LOG.warning("event=import_refused user_id=%d reason=%s", current_user()["id"], exc)
         flash(IMPORT_FAILED)
         return render_template("invoice_import.html", url=url, body=None), 400
     SECURITY_LOG.info("event=import_ok user_id=%d", current_user()["id"])
     text = body.decode("utf-8", errors="replace")
     return render_template("invoice_import.html", url=url, body=text)
+
+
+def import_allowed_hosts() -> frozenset[str]:
+    hosts = setting(current_app, "IMPORT_ALLOWED_HOSTS")
+    if not isinstance(hosts, frozenset):
+        raise TypeError("config IMPORT_ALLOWED_HOSTS must be a frozenset")
+    return cast("frozenset[str]", hosts)
 
 
 @bp.route("/reset", methods=["GET", "POST"])

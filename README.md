@@ -144,6 +144,12 @@ rather than attacking it: `make a09-log` replays a failed sign-in, an ordinary u
 the admin page and an admin opening it, then saves the app container's log to
 `build/a09/app.log`; `uv run exploits/a09-logging.py` then looks for an event for each.
 
+With the `a01-ssrf` fix, the invoice import fetches only `https://invoices.example.com/...`,
+the one host on its allowlist (`IMPORT_ALLOWED_HOSTS` in `app/__init__.py`). The lab's app
+has no route out, so even an allowed URL fails, with the same generic error as a refused
+one. That is expected: the fix is shown by what it refuses, and by its unit tests in
+`tests/test_url_import.py`.
+
 Run an exploit against the running lab:
 
 ```console
