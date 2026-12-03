@@ -16,6 +16,8 @@ GPL_CLASSIFIER = "License :: OSI Approved :: GNU General Public License v3 (GPLv
     [
         ("BSD-3-Clause", [], None, ("BSD-3-Clause",), True),
         ("MIT OR Apache-2.0", [], None, ("MIT", "Apache-2.0"), True),
+        ("MIT-0", [], None, ("MIT-0",), True),
+        ("Apache-2.0 OR BSD-3-Clause", [], None, ("Apache-2.0", "BSD-3-Clause"), True),
         ("GPL-3.0-only", [], None, ("GPL-3.0-only",), False),
         ("MIT AND GPL-2.0-or-later", [], None, ("MIT", "GPL-2.0-or-later"), False),
         (None, ["License :: OSI Approved :: MIT License"], None, ("MIT",), True),

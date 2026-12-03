@@ -8,6 +8,7 @@ import time
 import urllib.request
 from pathlib import Path
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from flask import (
     Blueprint,
     Response,
@@ -60,6 +61,7 @@ NOT_PAYABLE = "This invoice is not waiting for payment."
 # A total in pence, as the pay form sends it: digits only, at most nine of them.
 TOTAL_CENTS = re.compile(r"[0-9]{1,9}")
 PLUGIN_REFUSED = "That plugin was refused; nothing was installed."
+UNSIGNED_PLUGIN = "It needs a valid signature from the lab plugin key."
 
 
 @bp.get("/healthz")
@@ -171,12 +173,29 @@ def plugin_dir() -> Path:
     return Path(setting_str(current_app, "PLUGIN_DIR"))
 
 
+def plugin_key() -> Ed25519PublicKey:
+    key: object = current_app.extensions["plugin_key"]
+    if not isinstance(key, Ed25519PublicKey):
+        raise TypeError("the app's plugin_key is not an Ed25519 public key")
+    return key
+
+
 @bp.get("/invoices/<int:invoice_id>/export/<plugin_id>")
 @login_required
 def export_invoice(invoice_id: int, plugin_id: str) -> ResponseReturnValue:
     """The invoice as an installed export plugin renders it, as plain text."""
     inv = visible_invoice(invoice_id)
-    module = plugins.load(plugin_dir(), plugin_id)
+    try:
+        module = plugins.load(plugin_dir(), plugin_id, plugin_key())
+    except plugins.UnsignedPluginError:
+        # A file in the plugin directory that the plugin key did not sign: it did not
+        # arrive through the upload, or it changed after. Nothing of it ran.
+        SECURITY_LOG.warning(
+            "event=plugin_refused reason=bad_signature user_id=%d plugin_id=%s",
+            current_user()["id"],
+            plugin_id,
+        )
+        abort(403)
     if module is None:
         abort(404)
     text = plugins.render(module, inv)
@@ -392,7 +411,17 @@ def admin_plugins() -> ResponseReturnValue:
     source = upload.stream.read(plugins.MAX_PLUGIN_BYTES + 1)
     if not source or len(source) > plugins.MAX_PLUGIN_BYTES:
         return plugin_refused(f"A plugin is 1 to {plugins.MAX_PLUGIN_BYTES} bytes.")
-    plugin_id = plugins.store(directory, source)
+    signed = request.files.get("signature")
+    signature = b"" if signed is None else signed.stream.read(plugins.SIGNATURE_BYTES + 1)
+    # Checked before anything is written: an unsigned plugin never reaches the directory.
+    if not plugins.signed_by(plugin_key(), source, signature):
+        SECURITY_LOG.warning(
+            "event=plugin_refused reason=bad_signature user_id=%d bytes=%d",
+            current_user()["id"],
+            len(source),
+        )
+        return plugin_refused(UNSIGNED_PLUGIN)
+    plugin_id = plugins.store(directory, source, signature)
     SECURITY_LOG.info(
         "event=plugin_installed user_id=%d plugin_id=%s bytes=%d",
         current_user()["id"],

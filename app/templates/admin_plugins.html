@@ -3,7 +3,8 @@
 {% block content %}
 <h1>Invoice export plugins</h1>
 <p>A plugin is a Python file with a function <code>render(invoice: dict) -&gt; str</code>.
-Each installed plugin adds an export link to every invoice page.</p>
+Each installed plugin adds an export link to every invoice page. A plugin is installed and
+run only with its detached Ed25519 signature (64 bytes) from the lab's plugin key.</p>
 <table>
   <thead><tr><th>Plugin</th><th></th></tr></thead>
   <tbody>
@@ -26,6 +27,7 @@ Each installed plugin adds an export link to every invoice page.</p>
 <form method="post" action="{{ url_for('lab.admin_plugins') }}" enctype="multipart/form-data">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <label>Plugin (.py) <input name="plugin" type="file" accept=".py" required></label>
+  <label>Signature (.sig) <input name="signature" type="file" accept=".sig" required></label>
   <button type="submit">Install</button>
 </form>
 {% endblock %}
