@@ -2,9 +2,7 @@
 # weeks old, the same rule as uv's exclude-newer in pyproject.toml.
 version: 2
 updates:
-  # The app, the exploit harness and the dev tools, all in uv.lock. Only the root: the
-  # A03 exercise's exercises/a03/pyproject.toml pins old releases on purpose, is never
-  # installed, and gets no version updates (see exercises/a03/README.md).
+  # The app, the exploit harness and the dev tools, all in uv.lock.
   - package-ecosystem: "uv"
     directory: "/"
     schedule:
@@ -15,6 +13,18 @@ updates:
       python:
         patterns:
           - "*"
+
+  # The A03 exercise: exercises/a03/pyproject.toml pins old releases with known advisories
+  # on purpose, is never installed, and exists only to be audited (exercises/a03/README.md).
+  # Dependabot reads it as a pip manifest all the same, so this entry ignores every
+  # dependency there. Ignore conditions apply to security updates as well as version
+  # updates, so Dependabot opens no pull request that would bump the exercise's pins.
+  - package-ecosystem: "pip"
+    directory: "/exercises/a03"
+    schedule:
+      interval: "monthly"
+    ignore:
+      - dependency-name: "*"
 
   - package-ecosystem: "github-actions"
     directory: "/"
