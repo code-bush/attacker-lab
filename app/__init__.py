@@ -26,6 +26,7 @@ from pathlib import Path
 from flask import Flask, render_template
 from flask.typing import ResponseReturnValue
 from werkzeug.exceptions import HTTPException
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.wrappers import Response
 
 from app import db, mailbox, security, seed, sessions
@@ -104,6 +105,13 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
     app.register_error_handler(HTTPException, _error_page)
     app.context_processor(_template_globals)
     app.register_blueprint(bp)
+    # The app is reached only through the proxy (compose.yaml: it sits on the internal lab
+    # network alone with the proxy). Caddy sets X-Forwarded-For to the address it took the
+    # connection from; ProxyFix with x_for=1 trusts exactly that one hop, the last, and
+    # makes it request.remote_addr, the key of the per-client sign-in limit. Anything a
+    # client writes in its own X-Forwarded-For sits further left and is ignored. No other
+    # forwarded header is trusted: x_proto, x_host, x_port and x_prefix stay 0.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=0, x_host=0, x_port=0, x_prefix=0)
     return app
 
 

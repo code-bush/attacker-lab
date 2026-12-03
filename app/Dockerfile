@@ -39,4 +39,7 @@ HEALTHCHECK --interval=2s --timeout=2s --retries=15 \
     CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8000/healthz', headers={'Host': '127.0.0.1:' + os.environ['LAB_PORT']}), timeout=1)"]
 # All interfaces of the container's own network namespace, which sits only on the internal
 # lab network; only the proxy publishes a port, on 127.0.0.1.
-CMD ["waitress-serve", "--listen=0.0.0.0:8000", "--call", "app:create_app"]
+# Waitress 3 deletes X-Forwarded-* headers unless it is told to trust a proxy. It passes
+# them through here, and the app's ProxyFix (app/__init__.py) trusts exactly one hop: the
+# X-Forwarded-For entry Caddy adds, the reader's address.
+CMD ["waitress-serve", "--listen=0.0.0.0:8000", "--no-clear-untrusted-proxy-headers", "--call", "app:create_app"]
