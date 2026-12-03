@@ -44,6 +44,7 @@ paths = [
 
 [a07-lockout]
 paths = [
+    "app/Dockerfile",
     "app/__init__.py",
     "app/schema.sql",
     "app/settings.py",
