@@ -156,22 +156,23 @@ Exit `3` means the exploit itself crashed, so nothing was decided.
 
 ## Comparing the vulnerable and fixed code
 
-`main` is the vulnerable lab. Each fix is a tag, `fix-<id>`, on a commit made directly on
-`main`, so the difference between them is exactly one fix. The branch `fixed` is the lab
-with every fix applied.
+`main` is the vulnerable lab. Each fix is a tag, `fix-<id>`: one commit made on the version
+of `main` it fixes. `main` may have moved on since, so compare a fix with its own parent,
+not with today's `main`. The branch `fixed` is the current `main` with every fix applied.
 
 ```console
 git fetch --tags
-git diff main fix-<id>          # what one fix changes
+git diff fix-<id>^ fix-<id>     # what one fix changes, against the lab it was written for
+git show fix-<id>               # the same, with the fix's commit message
 git switch --detach fix-<id>    # the lab with only that fix
 git switch fixed                # the lab with every fix
 git switch main                 # back to the vulnerable lab
+git diff main fixed             # every fix at once, against the current main
 ```
 
 After switching, run `make reset` so the lab is rebuilt from the code you checked out,
 then run the exploit again. On `fix-<id>`, that exercise's exploit exits `1` and the
-others still exit `0`; on `fixed` every exploit exits `1`. `git diff main fixed` shows all
-the fixes at once.
+others still exit `0`; on `fixed` every exploit exits `1`.
 
 `make reset` also deletes `stolen/`, since that copy came from the database it throws away;
 for `a04-password-hashing`, run `make steal-db` again before the exploit. On `fixed` and on

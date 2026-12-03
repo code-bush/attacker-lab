@@ -13,8 +13,8 @@ problem, and the [code of conduct](CODE_OF_CONDUCT.md) before taking part.
   before it. The tests pair each marker with its exploit, and a scanner finding counts as
   planted only if the line before it has its marker.
 - **`security/exercises.toml` paths.** Each `[<id>]` lists the files its fix may change. A
-  fix touches only those paths, so `git diff main fix-<id>` is that one fix. A fix cannot
-  widen its own entry: the list is read from the fix's parent on `main`.
+  fix touches only those paths, so `git diff fix-<id>^ fix-<id>` is that one fix. A fix
+  cannot widen its own entry: the list is read from the fix's parent on `main`.
 - **Expected findings.** `bandit` and `semgrep` reports are checked against
   `security/expected/<id>.json`, one file per exercise, by `scripts/check_findings.py`.
   Each entry names a rule and a file, with no line number; the file name gives the
@@ -67,6 +67,12 @@ signature and fix-tag checks below.
    cherry-picked with `git cherry-pick -x -S`, in `security/exercises.toml` order.
    `python3 scripts/check_fix_tags.py --fixed` checks that `fixed` descends from `main`
    and holds no expected findings. On `fixed` every exploit exits `1`.
+5. Once published, `fixed` follows `main` only through signed merge commits: on `fixed`,
+   run `git merge -S main`. Never rebase or force-push `fixed`, so a clone of it always
+   fast-forwards and `fixed` still descends from `main`. A tag is not moved when `main`
+   moves on: its parent stays on `main`'s first-parent history, and `--tags` accepts that.
+   A new fix is tagged on the `main` it was written for and merged into `fixed` the same
+   way, or cherry-picked onto it with `-x -S`.
 
 ### Signatures
 
@@ -80,9 +86,17 @@ signed by GitHub's key, so `main` advances only by locally signed commits.
 ## Publishing the lab
 
 `main` is the vulnerable lab, each fix is a signed tag `fix-<id>` (one commit whose parent
-is on `main`'s first-parent history), and the branch `fixed` has every fix applied.
+is on `main`'s first-parent history, not necessarily its tip), and the branch `fixed` has
+every fix applied.
 
-Push the tags first, or everything at once:
+Push the tags first, then the branches:
+
+```console
+git push origin 'refs/tags/fix-*:refs/tags/fix-*'
+git push origin main fixed
+```
+
+or everything at once:
 
 ```console
 git push --atomic origin main fixed 'refs/tags/fix-*:refs/tags/fix-*'
@@ -92,3 +106,11 @@ GitHub creates no tag push events when more than three tags are pushed at once. 
 tags pushed first or in the same push, the first runs of `main` and `fixed` find every tag
 present, and `main`'s run checks them all: its signature and fix-tag checks, and the lab
 test that builds each tag. A tag re-pushed on its own later starts its own run.
+
+Before announcing the repository, enable in its settings:
+
+- private vulnerability reporting (Settings → Code security → Private vulnerability
+  reporting), which [SECURITY.md](SECURITY.md) relies on;
+- reported content (Settings → Moderation options → Reported content: collaborators and
+  admins), so that "Report to repository admins", the channel in the
+  [code of conduct](CODE_OF_CONDUCT.md), reaches the maintainer.
