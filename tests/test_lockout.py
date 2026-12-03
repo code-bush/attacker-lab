@@ -8,6 +8,7 @@ hop, the proxy's, so a client cannot choose its own key.
 
 import ast
 import ipaddress
+import json
 import logging
 import math
 import threading
@@ -257,10 +258,8 @@ def sign_ins_unlocked_afterwards(lab: Lab) -> Iterator[None]:
     unlock_sign_ins(lab)
 
 
-# Run in the app container: whether bob's account is locked right now. The stack test reads
-# the database, not the app's log: on the lab's head the a09-logging plant drops every
-# security event from the container's log. How many passwords were checked is counted from
-# the log records in test_parallel_guesses_share_one_lockout.
+# Run in the app container: whether bob's account is locked right now, read from the
+# database.
 BOB_LOCKED = (
     "import sqlite3, sys, time; c = sqlite3.connect('/data/lab.db');"
     " until = c.execute(\"SELECT locked_until FROM users WHERE username = 'bob'\").fetchone()[0];"
@@ -272,6 +271,27 @@ def bob_is_locked(lab: Lab) -> bool:
     result = lab.exec("app", "python", "-c", BOB_LOCKED)
     assert result.returncode in {0, 1}, result.stderr
     return result.returncode == 0
+
+
+BOB_ID = 1 + [name for name, _, _ in seed.USERS].index("bob")
+
+
+def checked_passwords(lab: Lab) -> int:
+    """How many of bob's passwords the app has checked, by its security log: one JSON
+    line per event on the container's stdout (app/logs.py, the a09-logging fix)."""
+    logs = lab.compose("logs", "--no-log-prefix", "app", check=True).stdout
+    checked = 0
+    for line in logs.splitlines():
+        if not line.startswith("{"):
+            continue  # plain-text records from stderr
+        event: dict[str, object] = json.loads(line)
+        if (event.get("event"), event.get("reason"), event.get("user_id")) == (
+            "login_failed",
+            "bad_password",
+            BOB_ID,
+        ):
+            checked += 1
+    return checked
 
 
 @pytest.mark.docker
@@ -292,11 +312,16 @@ def test_stack_parallel_guesses_share_one_lockout(lab: Lab) -> None:
     # guessed at bob on this lab).
     unlock_sign_ins(lab)
     assert not bob_is_locked(lab)
+    # Count only the checks this test causes.
+    before = checked_passwords(lab)
     statuses = set(concurrently(4 * MAX_FAILED_LOGINS, guess))
     assert statuses <= {HTTPStatus.UNAUTHORIZED, HTTPStatus.TOO_MANY_REQUESTS}
     assert bob_is_locked(lab), "more parallel guesses than the limit, and bob is not locked"
     right = stack_attempt(base_url, "bob", seed.SEED_PASSWORDS["bob"])
     assert right.status_code in {HTTPStatus.UNAUTHORIZED, HTTPStatus.TOO_MANY_REQUESTS}
+
+    checked = checked_passwords(lab) - before
+    assert 1 <= checked <= MAX_FAILED_LOGINS, f"{checked} passwords were checked"
 
 
 @pytest.mark.docker
