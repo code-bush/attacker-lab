@@ -40,6 +40,7 @@ from app.passwords import (
 from app.payments import (
     DISCOUNT_CODES,
     MAX_CODE_LENGTH,
+    discounted_total,
     normalise_code,
     payment_for,
     record_payment,
@@ -73,6 +74,8 @@ RESET_SENT = "If that account exists, a reset link is on its way."
 RESET_SUBJECT = "Reset your Brightledger password"
 PAYMENT_REFUSED = "That payment was refused; nothing was paid."
 NOT_PAYABLE = "This invoice is not waiting for payment."
+UNKNOWN_CODE = "That discount code is not one we know."
+TOTAL_CHANGED = "The total sent is not the total for this invoice; check it and pay again."
 # A total in pence, as the pay form sends it: digits only, at most nine of them.
 TOTAL_CENTS = re.compile(r"[0-9]{1,9}")
 PLUGIN_REFUSED = "That plugin was refused; nothing was installed."
@@ -334,8 +337,12 @@ def add_comment(invoice_id: int) -> ResponseReturnValue:
 @bp.post("/invoices/<int:invoice_id>/pay")
 @login_required
 def pay_invoice(invoice_id: int) -> ResponseReturnValue:
-    """Pay one of your own sent invoices, with an optional discount code. The pay form's
-    script works out the total with the discount and sends it as total_cents."""
+    """Pay one of your own sent invoices, with an optional discount code.
+
+    The server works out the amount from the invoice and the code. The pay form's script
+    shows the same total as a preview and sends it as total_cents; that is the price the
+    buyer saw, so a payment goes through only if it matches. A total that does not, or a
+    code that is not on the list, is refused and nothing is recorded."""
     inv = visible_invoice(invoice_id)
     user = current_user()
     if inv["owner_id"] != user["id"]:
@@ -345,8 +352,28 @@ def pay_invoice(invoice_id: int) -> ResponseReturnValue:
     if len(code) > MAX_CODE_LENGTH or not TOTAL_CENTS.fullmatch(total):
         flash(PAYMENT_REFUSED)
         return invoice_page(inv), 400
-    # VULNERABLE (a06-discount): records the total the browser sent, whatever it says. Do not copy.
-    amount_cents = int(total)
+    amount_cents = discounted_total(inv["amount_cents"], code)
+    if amount_cents is None:
+        SECURITY_LOG.warning(
+            "event=payment_refused reason=unknown_code user_id=%d invoice_id=%d",
+            user["id"],
+            inv["id"],
+        )
+        flash(f"{PAYMENT_REFUSED} {UNKNOWN_CODE}")
+        return invoice_page(inv), 400
+    if int(total) != amount_cents:
+        # Not a rounding slip: the page and the server work the total out the same way. A
+        # run of these is someone editing the form.
+        SECURITY_LOG.warning(
+            "event=payment_refused reason=total_mismatch user_id=%d invoice_id=%d"
+            " sent_cents=%d expected_cents=%d",
+            user["id"],
+            inv["id"],
+            int(total),
+            amount_cents,
+        )
+        flash(f"{PAYMENT_REFUSED} {TOTAL_CHANGED}")
+        return invoice_page(inv), 400
     if not record_payment(get_db(), inv["id"], user["id"], amount_cents, code or None):
         flash(NOT_PAYABLE)
         return invoice_page(inv), 409

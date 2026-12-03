@@ -19,6 +19,20 @@ def normalise_code(text: str) -> str:
     return text.strip().upper()
 
 
+def discounted_total(amount_cents: int, code: str) -> int | None:
+    """What a payment of the invoice amount with this code (normalised, or "" for none)
+    comes to, in whole pence rounded down. None for a code that is not on the list.
+
+    The server works the total out from the invoice and the code; whatever total a browser
+    sends is at most a claim to compare with it."""
+    if not code:
+        return amount_cents
+    percent = DISCOUNT_CODES.get(code)
+    if percent is None:
+        return None
+    return amount_cents * (100 - percent) // 100
+
+
 def record_payment(
     db: sqlite3.Connection, invoice_id: int, user_id: int, amount_cents: int, code: str | None
 ) -> bool:
