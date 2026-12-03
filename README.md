@@ -128,6 +128,11 @@ as the posts are published.
 | `a07-reset-token` | A07 Authentication Failures | *(not published yet)* |
 | `a07-session-fixation` | A07 Authentication Failures | *(not published yet)* |
 
+A03 Software Supply Chain Failures has no planted flaw in the app and no exploit script.
+Its material is `exercises/a03/`, the dependency list of a made-up project pinned to old
+releases with known advisories. It is never installed or imported; `make a03-audit` audits
+it and writes a CycloneDX SBOM of it (see [exercises/a03/README.md](exercises/a03/README.md)).
+
 Run an exploit against the running lab:
 
 ```console

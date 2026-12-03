@@ -1,0 +1,15 @@
+# A03 Software Supply Chain Failures: a dependency list to audit, nothing else.
+# Never installed and never imported; see README.md in this directory. Every pin is an old
+# release with published advisories, on purpose. Do not copy these pins.
+[project]
+name = "a03-old-components"
+version = "0.0.0"
+description = "Never installed, never imported: old releases pinned only to be audited."
+requires-python = ">=3.8"
+dependencies = [
+    "Flask==0.12.2",
+    "Jinja2==2.10",
+    "PyYAML==5.3",
+    "requests==2.19.1",
+    "urllib3==1.24.1",
+]

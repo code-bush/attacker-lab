@@ -11,7 +11,7 @@ export LAB_PORT
 # and it must be the same project that gets started.
 PYTHON ?= python3
 
-.PHONY: up down reset logs steal-db mail
+.PHONY: up down reset logs steal-db mail a03-audit
 
 # 1. Docker Engine 28.0.0+ (the lab network's host isolation needs it).
 # 2. The port is free. Skipped while this project's proxy is already running, so a second
@@ -70,3 +70,23 @@ mail:
 		echo "Could not read the mailbox. Is the lab running? Start it with \`make up\`." >&2; \
 		exit 1; \
 	}
+
+# For the A03 exercise: audit exercises/a03/pyproject.toml, a dependency list that is never
+# installed, and write a CycloneDX SBOM of it to build/a03/sbom.cdx.json. The pins are read
+# as they are (--no-deps --disable-pip): nothing is downloaded or installed, and the only
+# network traffic is pip-audit's advisory lookups. --strict fails on any dependency it
+# cannot audit. pip-audit exits 1 both for "advisories found" and for its own failures, so
+# the exit code decides nothing: scripts/a03_audit.py checks the report and the SBOM it
+# wrote (both present, every pin audited, advisories listed), prints the advisories, and
+# fails the target if the evidence is not there.
+A03_DIR := exercises/a03
+A03_OUT := build/a03
+A03_PIP_AUDIT = uv run pip-audit --strict --no-deps --disable-pip --progress-spinner off \
+	-r $(A03_OUT)/pins.txt
+a03-audit:
+	@rm -rf $(A03_OUT) && mkdir -p $(A03_OUT)
+	@uv run python -m scripts.a03_audit pins $(A03_DIR)/pyproject.toml > $(A03_OUT)/pins.txt
+	@$(A03_PIP_AUDIT) --format json --aliases on --output $(A03_OUT)/audit.json || true
+	@$(A03_PIP_AUDIT) --format cyclonedx-json --output $(A03_OUT)/sbom.cdx.json || true
+	@uv run python -m scripts.a03_audit check $(A03_OUT)/pins.txt $(A03_OUT)/audit.json \
+		$(A03_OUT)/sbom.cdx.json

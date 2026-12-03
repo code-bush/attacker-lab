@@ -2,7 +2,9 @@
 # weeks old, the same rule as uv's exclude-newer in pyproject.toml.
 version: 2
 updates:
-  # The app, the exploit harness and the dev tools, all in uv.lock.
+  # The app, the exploit harness and the dev tools, all in uv.lock. Only the root: the
+  # A03 exercise's exercises/a03/pyproject.toml pins old releases on purpose, is never
+  # installed, and gets no version updates (see exercises/a03/README.md).
   - package-ecosystem: "uv"
     directory: "/"
     schedule:
