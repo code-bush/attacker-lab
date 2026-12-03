@@ -26,7 +26,14 @@ from werkzeug.wrappers import Response as BaseResponse
 from app import mailbox, plugins, sessions, statements
 from app.db import get_db
 from app.invoices import get_invoice, search_invoices
-from app.passwords import DUMMY_HASH, hash_password, verify_password
+from app.passwords import (
+    DUMMY_HASH,
+    INVALIDATED,
+    hash_password,
+    is_usable,
+    needs_rehash,
+    verify_password,
+)
 from app.payments import (
     DISCOUNT_CODES,
     MAX_CODE_LENGTH,
@@ -87,15 +94,44 @@ def login() -> ResponseReturnValue:
         SECURITY_LOG.warning("event=login_failed reason=unknown_user")
         return login_failed()
 
+    stored: str = user["password_hash"]
+    if is_usable(stored):
+        verified = verify_password(password, stored)
+    else:
+        # A hash from before scrypt (unsalted MD5) leaked with the database: whoever holds
+        # the copy may know this password. It never verifies; the hash is thrown away and the
+        # user signs in again after a password reset. The failure looks like any other.
+        verify_password(password, DUMMY_HASH)  # same cost as a real check
+        verified = False
+        if stored != INVALIDATED:
+            with db:
+                invalidated = db.execute(
+                    "UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?",
+                    (INVALIDATED, user["id"], stored),
+                ).rowcount
+            if invalidated == 1:
+                SECURITY_LOG.warning("event=legacy_hash_invalidated user_id=%d", user["id"])
     # VULNERABLE (a07-lockout): checks every guess; nothing counts or limits them. Do not copy.
-    if not verify_password(password, user["password_hash"]):
+    if not verified:
         SECURITY_LOG.warning("event=login_failed reason=bad_password user_id=%d", user["id"])
         return login_failed()
 
+    # Rehash on sign-in, the one moment the app holds the plain password: scrypt with older
+    # parameters becomes current scrypt. Only if the stored hash is still the one just
+    # checked, so a password reset in between is not overwritten.
+    new_hash = hash_password(password) if needs_rehash(stored) else None  # slow; first
     with db:
         db.execute(
             "UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?", (user["id"],)
         )
+        rehashed = 0
+        if new_hash is not None:
+            rehashed = db.execute(
+                "UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?",
+                (new_hash, user["id"], stored),
+            ).rowcount
+    if rehashed == 1:
+        SECURITY_LOG.info("event=password_rehashed user_id=%d", user["id"])
     # Nothing from before sign-in carries over.
     session.clear()
     # VULNERABLE (a07-session-fixation): signs in under the session ID from before. Do not copy.

@@ -1,6 +1,8 @@
 """The lab app, through Flask's test client (no Docker), and its reset through the stack."""
 
 import contextlib
+import hashlib
+import logging
 import re
 import sqlite3
 import sys
@@ -18,8 +20,8 @@ from flask import Flask
 from flask.testing import FlaskClient
 from werkzeug.test import TestResponse
 
-from app import BANNER, create_app, mailbox, seed, sessions
-from app.passwords import hash_password, verify_password
+from app import BANNER, create_app, mailbox, passwords, seed, sessions, views
+from app.passwords import hash_password, needs_rehash, verify_password
 from app.settings import setting_str
 from app.views import LOGIN_FAILED, PAYMENT_REFUSED, RESET_SENT
 from exploits import _harness
@@ -377,6 +379,9 @@ def test_password_reset(app: Flask, client: LabClient) -> None:
         client.login("alice", seed.SEED_PASSWORDS["alice"]).status_code == HTTPStatus.UNAUTHORIZED
     )
     assert client.login("alice", new_password).status_code == HTTPStatus.FOUND
+    with database(app) as conn:
+        password_hash = stored_hash(conn, "alice")
+    assert password_hash.startswith("scrypt$"), "a reset password is not stored with scrypt"
 
 
 def test_reset_for_unknown_user_says_the_same(app: Flask, client: LabClient) -> None:
@@ -467,10 +472,157 @@ def test_admin_password_defaults_to_the_seed(monkeypatch: pytest.MonkeyPatch) ->
     assert seed.SEED_PASSWORDS["admin"] == _harness.SEED_ADMIN_PASSWORD
 
 
-def test_password_hashes_verify() -> None:
-    stored = hash_password("lab-sunshine")
-    assert verify_password("lab-sunshine", stored)
-    assert not verify_password("lab-sunshin", stored)
+# The Python docs for hashlib.scrypt: "salt should be about 16 or more bytes".
+MIN_SALT_BYTES = 16
+
+
+def test_passwords_are_salted_scrypt() -> None:
+    first, second = hash_password("lab-sunshine"), hash_password("lab-sunshine")
+    assert first != second, "equal passwords get equal hashes: no salt"
+    assert first.startswith(f"scrypt${passwords.N}${passwords.R}${passwords.P}$")
+    salt = bytes.fromhex(first.split("$")[4])
+    assert len(salt) >= MIN_SALT_BYTES
+    assert verify_password("lab-sunshine", first)
+    assert not verify_password("lab-sunshin", first)
+    assert not needs_rehash(first)
+
+
+def md5_hex(password: str) -> str:
+    """How passwords were stored before the fix: the bare, unsalted MD5 hex digest."""
+    return hashlib.md5(password.encode(), usedforsecurity=False).hexdigest()
+
+
+def scrypt_hash(password: str, p: int) -> str:
+    """A scrypt hash in the stored form, with parallelism p instead of the current one."""
+    salt = bytes(16)
+    n, r = passwords.N, passwords.R
+    key = hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, maxmem=256 * r * n)
+    return f"scrypt${n}${r}${p}${salt.hex()}${key.hex()}"
+
+
+@pytest.mark.parametrize("stored", [md5_hex("lab-sunshine"), passwords.INVALIDATED, ""])
+def test_only_scrypt_is_a_usable_hash(stored: str) -> None:
+    assert not passwords.is_usable(stored)
+    assert passwords.is_usable(hash_password("lab-sunshine"))
+
+
+def test_weaker_scrypt_parameters_need_a_rehash() -> None:
+    weaker = scrypt_hash("lab-sunshine", p=1)
+    assert passwords.is_usable(weaker)
+    assert verify_password("lab-sunshine", weaker)
+    assert needs_rehash(weaker)
+
+
+@pytest.mark.parametrize("stored", ["", "md5$abc", "scrypt$1$2$3", "0" * 31, "Z" * 32])
+def test_unknown_hash_formats_are_refused(stored: str) -> None:
+    with pytest.raises(ValueError, match="unknown password hash format"):
+        verify_password("lab-sunshine", stored)
+
+
+def stored_hash(conn: sqlite3.Connection, username: str) -> str:
+    row = conn.execute("SELECT password_hash FROM users WHERE username = ?", (username,))
+    value: str = row.fetchone()["password_hash"]
+    return value
+
+
+def test_seed_stores_scrypt(app: Flask) -> None:
+    with database(app) as conn:
+        hashes = [r["password_hash"] for r in conn.execute("SELECT password_hash FROM users")]
+    assert len(hashes) == len(seed.USERS)
+    assert all(h.startswith("scrypt$") for h in hashes), hashes
+
+
+def set_hash(app: Flask, username: str, value: str) -> None:
+    with database(app) as conn:
+        conn.execute("UPDATE users SET password_hash = ? WHERE username = ?", (value, username))
+
+
+def events(caplog: pytest.LogCaptureFixture, name: str) -> int:
+    return sum(f"event={name} " in r.getMessage() for r in caplog.records)
+
+
+def test_an_md5_row_cannot_sign_in_and_is_invalidated(
+    app: Flask, client: LabClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The database leaked, so its MD5 hashes are already the attacker's. The right
+    password must not get in: the hash is thrown away and the user resets."""
+    password = seed.SEED_PASSWORDS["alice"]
+    set_hash(app, "alice", md5_hex(password))
+
+    response = client.login("alice", password)
+    assert response.status_code == HTTPStatus.UNAUTHORIZED
+    assert LOGIN_FAILED in response.get_data(as_text=True), "a different message is an oracle"
+    with database(app) as conn:
+        assert stored_hash(conn, "alice") == passwords.INVALIDATED
+
+    again = app.test_client()
+    assert isinstance(again, LabClient)
+    assert again.login("alice", password).status_code == HTTPStatus.UNAUTHORIZED
+    assert events(caplog, "legacy_hash_invalidated") == 1, "logged without a row changed"
+
+
+def test_a_reset_restores_sign_in_after_invalidation(app: Flask, client: LabClient) -> None:
+    set_hash(app, "alice", md5_hex(seed.SEED_PASSWORDS["alice"]))
+    assert client.login("alice", seed.SEED_PASSWORDS["alice"]).status_code == (
+        HTTPStatus.UNAUTHORIZED
+    )
+
+    client.post("/reset", data={"username": "alice", "csrf_token": client.csrf("/reset")})
+    path = reset_link(app, "alice@brightledger.example")
+    new_password = "lab-after-the-leak"
+    response = client.post(path, data={"password": new_password, "csrf_token": client.csrf(path)})
+    assert response.status_code == HTTPStatus.FOUND
+    with database(app) as conn:
+        assert passwords.is_usable(stored_hash(conn, "alice"))
+    assert client.login("alice", new_password).status_code == HTTPStatus.FOUND
+
+
+def test_sign_in_upgrades_older_scrypt_parameters(
+    app: Flask, client: LabClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    password = seed.SEED_PASSWORDS["alice"]
+    weaker = scrypt_hash(password, p=1)
+    set_hash(app, "alice", weaker)
+
+    assert client.login("alice", "not-her-password").status_code == HTTPStatus.UNAUTHORIZED
+    with database(app) as conn:
+        assert stored_hash(conn, "alice") == weaker, "upgraded on a failed sign-in"
+
+    assert client.login("alice", password).status_code == HTTPStatus.FOUND
+    with database(app) as conn:
+        upgraded = stored_hash(conn, "alice")
+    assert upgraded.startswith(f"scrypt${passwords.N}${passwords.R}${passwords.P}$")
+    assert not needs_rehash(upgraded)
+    assert verify_password(password, upgraded)
+
+    again = app.test_client()
+    assert isinstance(again, LabClient)
+    assert again.login("alice", password).status_code == HTTPStatus.FOUND
+    with database(app) as conn:
+        assert stored_hash(conn, "alice") == upgraded, "rehashed on every sign-in"
+    assert events(caplog, "password_rehashed") == 1
+
+
+def test_a_reset_during_the_rehash_is_kept(
+    app: Flask, client: LabClient, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reset that lands between the password check and the rehash wins; no rehash is
+    logged, because no row changed."""
+    caplog.set_level(logging.INFO)
+    password = seed.SEED_PASSWORDS["alice"]
+    set_hash(app, "alice", scrypt_hash(password, p=1))
+    after_reset = hash_password("lab-reset-meanwhile")
+
+    def hash_while_a_reset_lands(plain: str) -> str:
+        set_hash(app, "alice", after_reset)
+        return hash_password(plain)
+
+    monkeypatch.setattr(views, "hash_password", hash_while_a_reset_lands)
+    assert client.login("alice", password).status_code == HTTPStatus.FOUND
+    with database(app) as conn:
+        assert stored_hash(conn, "alice") == after_reset, "the rehash overwrote a reset"
+    assert events(caplog, "password_rehashed") == 0
 
 
 def test_database_is_created_once(app: Flask) -> None:
