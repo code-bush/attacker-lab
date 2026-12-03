@@ -65,3 +65,11 @@ CREATE TABLE delegations (
     delegate_id INTEGER NOT NULL REFERENCES users (id),
     UNIQUE (owner_id, delegate_id)
 );
+
+-- Sign-in attempts per client address (the address the proxy reports), across all
+-- usernames, in the current window. A good sign-in takes its own attempt back off.
+CREATE TABLE login_clients (
+    client       TEXT PRIMARY KEY,
+    attempts     INTEGER NOT NULL,
+    window_start REAL    NOT NULL           -- Unix time the current window began
+);

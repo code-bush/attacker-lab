@@ -2,6 +2,7 @@
 statements, password reset and admin."""
 
 import http.client
+import math
 import re
 import sqlite3
 import time
@@ -14,6 +15,7 @@ from flask import (
     abort,
     current_app,
     flash,
+    make_response,
     redirect,
     render_template,
     request,
@@ -41,7 +43,13 @@ from app.security import (
     current_user,
     login_required,
 )
-from app.settings import setting_str
+from app.settings import (
+    CLIENT_WINDOW_SECONDS,
+    LOCKOUT_SECONDS,
+    MAX_CLIENT_FAILURES,
+    MAX_FAILED_LOGINS,
+    setting_str,
+)
 
 bp = Blueprint("lab", __name__)
 
@@ -53,6 +61,7 @@ MAX_IMPORT_BYTES = 64 * 1024
 IMPORT_TIMEOUT_SECONDS = 5
 IMPORT_FAILED = "Could not import an invoice from that URL."
 LOGIN_FAILED = "Wrong username or password, or the account is locked for a while."
+LOGIN_THROTTLED = "Too many failed sign-ins from your address. Try again in {minutes} minutes."
 RESET_SENT = "If that account exists, a reset link is on its way."
 RESET_SUBJECT = "Reset your Brightledger password"
 PAYMENT_REFUSED = "That payment was refused; nothing was paid."
@@ -79,6 +88,14 @@ def login() -> ResponseReturnValue:
     username = request.form.get("username", "")
     password = request.form.get("password", "")
     db = get_db()
+    now = time.time()
+    # Per client, across every username, so spraying one password over many accounts is
+    # limited too. The key is the client address the proxy reports (ProxyFix, app/__init__.py).
+    client = request.remote_addr or "unknown"
+    if not count_client_attempt(db, client, now):
+        SECURITY_LOG.warning("event=login_throttled")
+        return login_throttled(db, client, now)
+
     user = db.execute(
         "SELECT id, password_hash FROM users WHERE username = ?", (username,)
     ).fetchone()
@@ -87,14 +104,43 @@ def login() -> ResponseReturnValue:
         SECURITY_LOG.warning("event=login_failed reason=unknown_user")
         return login_failed()
 
-    # VULNERABLE (a07-lockout): checks every guess; nothing counts or limits them. Do not copy.
+    # Lockout: the attempt is counted before the password is checked, in one statement,
+    # so parallel guesses cannot share a count. No row back means the account is locked,
+    # or MAX_FAILED_LOGINS attempts are already being checked.
+    with db:
+        attempt = db.execute(
+            "UPDATE users SET failed_logins = failed_logins + 1"
+            " WHERE id = ? AND (locked_until IS NULL OR locked_until <= ?) AND failed_logins < ?"
+            " RETURNING failed_logins",
+            (user["id"], now, MAX_FAILED_LOGINS),
+        ).fetchone()
+    if attempt is None:
+        verify_password(password, DUMMY_HASH)
+        SECURITY_LOG.warning("event=login_failed reason=locked user_id=%d", user["id"])
+        return login_failed()
+
     if not verify_password(password, user["password_hash"]):
-        SECURITY_LOG.warning("event=login_failed reason=bad_password user_id=%d", user["id"])
+        lock = attempt["failed_logins"] >= MAX_FAILED_LOGINS
+        if lock:
+            with db:
+                db.execute(
+                    "UPDATE users SET failed_logins = 0, locked_until = ? WHERE id = ?",
+                    (now + LOCKOUT_SECONDS, user["id"]),
+                )
+        SECURITY_LOG.warning(
+            "event=login_failed reason=bad_password user_id=%d locked=%s", user["id"], lock
+        )
         return login_failed()
 
     with db:
         db.execute(
             "UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?", (user["id"],)
+        )
+        # A good sign-in hands back the attempt it was counted as. It cannot hand back more,
+        # so signing in to one's own account between guesses buys no extra guesses.
+        db.execute(
+            "UPDATE login_clients SET attempts = attempts - 1 WHERE client = ? AND attempts > 0",
+            (client,),
         )
     # Nothing from before sign-in carries over.
     session.clear()
@@ -108,6 +154,40 @@ def login() -> ResponseReturnValue:
 def login_failed() -> ResponseReturnValue:
     flash(LOGIN_FAILED)
     return render_template("login.html"), 401
+
+
+def count_client_attempt(db: sqlite3.Connection, client: str, now: float) -> bool:
+    """Count one sign-in attempt for the client, before anything is checked, in one
+    statement, so parallel attempts cannot share a count. A window that has ended starts
+    afresh. False, and nothing counted, when the client is at MAX_CLIENT_FAILURES."""
+    ended = now - CLIENT_WINDOW_SECONDS
+    with db:
+        counted = db.execute(
+            "INSERT INTO login_clients (client, attempts, window_start) VALUES (?, 1, ?)"
+            " ON CONFLICT (client) DO UPDATE SET"
+            " attempts = CASE WHEN window_start <= ? THEN 1 ELSE attempts + 1 END,"
+            " window_start = CASE WHEN window_start <= ? THEN excluded.window_start"
+            " ELSE window_start END"
+            " WHERE window_start <= ? OR attempts < ?"
+            " RETURNING attempts",
+            (client, now, ended, ended, ended, MAX_CLIENT_FAILURES),
+        ).fetchone()
+    return counted is not None
+
+
+def login_throttled(db: sqlite3.Connection, client: str, now: float) -> ResponseReturnValue:
+    """429 until the client's window ends, with Retry-After. The answer is the same for
+    every username, so it says nothing about which accounts exist. No password is checked
+    and no thread waits: the delay is the client's to sit out."""
+    row = db.execute(
+        "SELECT window_start FROM login_clients WHERE client = ?", (client,)
+    ).fetchone()
+    start: float = row["window_start"] if row is not None else now
+    retry = max(1, math.ceil(start + CLIENT_WINDOW_SECONDS - now))
+    flash(LOGIN_THROTTLED.format(minutes=math.ceil(retry / 60)))
+    response = make_response(render_template("login.html"), 429)
+    response.headers["Retry-After"] = str(retry)
+    return response
 
 
 @bp.post("/logout")
