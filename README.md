@@ -22,9 +22,10 @@ start with `lab-`.
 
 Tested on Linux only.
 
-- Docker Engine 28.0.0 or newer, with Compose v2 (`docker compose`). The lab network's
-  isolation from your machine depends on an Engine 28.0.0 feature; `make up` checks the
-  version and refuses to start on anything older.
+- Docker Engine 28.0.0 or newer, with Compose v2 (`docker compose`), and not 28.2.0 to
+  28.3.2. The lab network's isolation from your machine depends on an Engine 28.0.0
+  feature, and 28.2.0 to 28.3.2 have CVE-2025-54388 (below). `make up` checks the version
+  and refuses to start on anything older or in that range; 28.3.3 or newer is fine.
 - Git, to clone this repository.
 - [uv](https://docs.astral.sh/uv/), to run the exploit scripts and the tests. It installs
   the right Python by itself.
@@ -49,7 +50,8 @@ check fails. Plain `docker compose up` skips those checks, and on an older engin
 could reach services on your machine.
 
 The first `make up` downloads the base images and the app's Python packages. After that
-the lab needs no network: the containers have no route to the internet at all.
+the lab needs no network. The app and the metadata service have no route out at all (see
+below); the proxy, which runs no lab code, is the one container on a normal network.
 
 ## How the lab keeps you safe
 
@@ -57,15 +59,20 @@ the lab needs no network: the containers have no route to the internet at all.
   Engine 28.0.0 also blocks other hosts on your network from reaching ports published on a
   loopback address: its [release notes](https://docs.docker.com/engine/release-notes/28/#2800)
   list "Fix a security issue that was allowing neighbor hosts to connect to ports mapped
-  on a loopback address" ([moby/moby#49325](https://github.com/moby/moby/pull/49325)). If
-  your machine runs firewalld, use Engine 28.3.3 or newer: before it, a firewalld reload
-  could open published ports to the local network again
+  on a loopback address" ([moby/moby#49325](https://github.com/moby/moby/pull/49325)).
+  Engines 28.2.0 to 28.3.2 lose that protection after a firewalld reload
   ([CVE-2025-54388](https://github.com/moby/moby/security/advisories/GHSA-x4rx-4gw3-53p4),
-  [28.3.3 release notes](https://docs.docker.com/engine/release-notes/28/#2833)).
-- **It cannot reach out.** The app and the metadata service sit on an internal Docker
-  network with no route to the internet or to your machine. A small proxy is the only
-  container on both that network and a normal one, and it forwards to the app and nothing
-  else.
+  fixed in [28.3.3](https://docs.docker.com/engine/release-notes/28/#2833)), so `make up`
+  refuses them.
+- **The app cannot reach out.** The app and the metadata service sit only on an
+  [internal](https://docs.docker.com/reference/cli/docker/network/create/#internal)
+  Docker network, which has no route to the internet. Its gateway mode is `isolated`
+  (added in Engine 28.0.0), so the network has no address on your machine either: "No
+  address is assigned to the bridge when the network is created with gateway mode
+  `isolated`" ([gateway modes](https://docs.docker.com/engine/network/port-publishing/#gateway-modes)).
+  The proxy (Caddy, configured in `proxy/Caddyfile`) is the only container on both that
+  network and a normal one. It runs no lab code, is published only on `127.0.0.1`, and
+  forwards to the app and nothing else.
 - **IPv6 stays off** on the lab's networks, because an IPv6-enabled network would give your
   machine an address the app could reach. If your Docker daemon forces IPv6 on for new
   networks, `make up` refuses to start and says the network has IPv6 enabled.
@@ -109,6 +116,7 @@ uv run exploits/<id>.py
 
 It prints one line and exits `0` if the attack worked, `1` if it did not (the hole is
 fixed, or not planted yet), and `2` if the lab is not running (start it with `make up`).
+Exit `3` means the exploit itself crashed, so nothing was decided.
 
 ## Comparing the vulnerable and fixed code
 

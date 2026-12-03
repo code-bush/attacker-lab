@@ -12,7 +12,6 @@ environment unless a test passes them in ``config``:
 
 import logging
 import os
-import secrets
 from collections.abc import Mapping
 
 from flask import Flask, render_template
@@ -20,7 +19,7 @@ from flask.typing import ResponseReturnValue
 from werkzeug.exceptions import HTTPException
 from werkzeug.wrappers import Response
 
-from app import db, security, seed
+from app import db, security, seed, sessions
 from app.settings import setting, setting_str
 from app.views import bp
 
@@ -41,10 +40,6 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     app = Flask(__name__)
     app.config.from_mapping(
-        # A new key at every start: restarting the lab signs everyone out.
-        SECRET_KEY=secrets.token_bytes(32),
-        SESSION_COOKIE_HTTPONLY=True,
-        SESSION_COOKIE_SAMESITE="Lax",
         MAX_CONTENT_LENGTH=64 * 1024,
         DATABASE=os.environ.get("LAB_DATABASE", DEFAULT_DATABASE),
         ADMIN_PASSWORD=seed.admin_password(),
@@ -62,6 +57,8 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
     db.init_db(setting_str(app, "DATABASE"), setting_str(app, "ADMIN_PASSWORD"))
 
     # Order matters: the Host check runs before anything else reads the request.
+    # Server-side sessions (app/sessions.py); Flask's signed-cookie sessions are not used.
+    app.session_interface = sessions.LabSessionInterface()
     app.before_request(security.refuse_unknown_host)
     app.before_request(security.check_csrf)
     app.before_request(security.load_user)

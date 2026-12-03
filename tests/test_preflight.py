@@ -32,6 +32,20 @@ def test_engine_version_accepted(version: str) -> None:
     assert check_docker.engine_problem(version) is None
 
 
+@pytest.mark.parametrize("version", ["28.0.4", "28.1.1", "28.3.3", "28.4.0"])
+def test_engine_versions_outside_cve_2025_54388_accepted(version: str) -> None:
+    """28.0.4 is GitHub's ubuntu-24.04 runner; 28.3.3 is the first fixed release."""
+    assert check_docker.engine_problem(version) is None
+
+
+@pytest.mark.parametrize("version", ["28.2.0", "28.2.2", "28.3.0", "28.3.2"])
+def test_engine_versions_with_cve_2025_54388_refused(version: str) -> None:
+    problem = check_docker.engine_problem(version)
+    assert problem is not None
+    assert "CVE-2025-54388" in problem
+    assert "28.3.3 or newer" in problem
+
+
 @pytest.mark.parametrize("version", ["27.5.1", "27.99.99", "20.10.24", "1.13.1"])
 def test_engine_version_too_old(version: str) -> None:
     problem = check_docker.engine_problem(version)

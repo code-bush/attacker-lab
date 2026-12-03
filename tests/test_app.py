@@ -1,9 +1,12 @@
 """The lab app, through Flask's test client (no Docker), and its reset through the stack."""
 
 import contextlib
+import logging
 import re
 import sqlite3
-from collections.abc import Generator, Iterator
+import threading
+from collections.abc import Callable, Generator, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any
@@ -14,7 +17,7 @@ from flask import Flask
 from flask.testing import FlaskClient
 from werkzeug.test import TestResponse
 
-from app import BANNER, create_app, seed
+from app import BANNER, create_app, seed, sessions
 from app.passwords import hash_password, verify_password
 from app.settings import setting_str
 from app.views import LOGIN_FAILED, MAX_FAILED_LOGINS, RESET_SENT
@@ -337,6 +340,144 @@ def test_database_is_created_once(app: Flask) -> None:
         assert conn.execute("SELECT COUNT(*) FROM outbox").fetchone()[0] == 1
 
 
+def session_cookie(client: LabClient) -> str | None:
+    cookie = client.get_cookie(sessions.COOKIE_NAME, domain="127.0.0.1")
+    return cookie.value if cookie else None
+
+
+def with_cookie(app: Flask, value: str) -> LabClient:
+    """A fresh client that presents a copied session cookie, as an attacker would."""
+    client = app.test_client()
+    assert isinstance(client, LabClient)
+    client.set_cookie(sessions.COOKIE_NAME, value, domain="127.0.0.1")
+    return client
+
+
+def test_session_id_changes_at_login(client: LabClient) -> None:
+    client.get("/login")
+    before = session_cookie(client)
+    assert before
+    client.login("alice", seed.SEED_PASSWORDS["alice"])
+    after = session_cookie(client)
+    assert after
+    assert after != before
+    # The pre-login ID is gone on the server, not just replaced in this browser.
+    assert with_cookie(client.application, before).get("/invoices").status_code == HTTPStatus.FOUND
+
+
+def test_session_ids_are_stored_hashed(app: Flask, client: LabClient) -> None:
+    client.login("alice", seed.SEED_PASSWORDS["alice"])
+    value = session_cookie(client)
+    assert value
+    with database(app) as conn:
+        rows = conn.execute("SELECT id_hash, user_id FROM sessions").fetchall()
+    assert value not in {row["id_hash"] for row in rows}
+    assert sessions.id_hash(value) in {row["id_hash"] for row in rows}
+
+
+def test_captured_cookie_stops_working_after_logout(app: Flask) -> None:
+    alice = signed_in(app, "alice")
+    stolen = session_cookie(alice)
+    assert stolen
+    assert with_cookie(app, stolen).get("/invoices").status_code == HTTPStatus.OK
+    alice.post("/logout", data={"csrf_token": alice.csrf("/invoices")})
+    assert with_cookie(app, stolen).get("/invoices").status_code == HTTPStatus.FOUND
+
+
+def test_captured_cookie_stops_working_after_password_reset(app: Flask) -> None:
+    alice = signed_in(app, "alice")
+    stolen = session_cookie(alice)
+    assert stolen
+    other = app.test_client()
+    assert isinstance(other, LabClient)
+    other.post("/reset", data={"username": "alice", "csrf_token": other.csrf("/reset")})
+    path = reset_link(app, "alice@brightledger.example")
+    response = other.post(
+        path, data={"password": "lab-new-password", "csrf_token": other.csrf(path)}
+    )
+    assert response.status_code == HTTPStatus.FOUND
+    assert with_cookie(app, stolen).get("/invoices").status_code == HTTPStatus.FOUND
+    assert alice.get("/invoices").status_code == HTTPStatus.FOUND
+
+
+AGE_SESSION = {
+    "idle": "UPDATE sessions SET last_seen = last_seen - ?",
+    "absolute": "UPDATE sessions SET created_at = created_at - ?",
+}
+
+
+@pytest.mark.parametrize(
+    ("kind", "age"),
+    [("idle", sessions.IDLE_SECONDS + 1), ("absolute", sessions.ABSOLUTE_SECONDS + 1)],
+)
+def test_sessions_expire(app: Flask, kind: str, age: int) -> None:
+    alice = signed_in(app, "alice")
+    assert alice.get("/invoices").status_code == HTTPStatus.OK
+    with database(app) as conn:
+        conn.execute(AGE_SESSION[kind], (age,))
+    assert alice.get("/invoices").status_code == HTTPStatus.FOUND
+
+
+def test_csrf_works_across_requests_in_one_session(app: Flask) -> None:
+    alice = signed_in(app, "alice")
+    token = alice.csrf("/invoices/1")
+    for body in ("first", "second"):
+        response = alice.post("/invoices/1/comments", data={"body": body, "csrf_token": token})
+        assert response.status_code == HTTPStatus.FOUND
+
+
+@pytest.mark.parametrize("token", ["é", "\u2603" * 43, "x" * 5000])
+def test_odd_csrf_tokens_are_refused_not_crashed(client: LabClient, token: str) -> None:
+    client.get("/login")
+    response = client.post("/login", data={"username": "a", "password": "b", "csrf_token": token})
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+
+
+def concurrently[T](count: int, task: Callable[[threading.Barrier], T]) -> list[T]:
+    """Run task count times in parallel, released together by a barrier."""
+    barrier = threading.Barrier(count)
+    with ThreadPoolExecutor(max_workers=count) as pool:
+        futures = [pool.submit(task, barrier) for _ in range(count)]
+        return [future.result() for future in futures]
+
+
+def test_a_reset_token_works_once_under_concurrency(app: Flask) -> None:
+    client = app.test_client()
+    assert isinstance(client, LabClient)
+    client.post("/reset", data={"username": "bob", "csrf_token": client.csrf("/reset")})
+    path = reset_link(app, "bob@brightledger.example")
+
+    def use_token(barrier: threading.Barrier) -> int:
+        own = app.test_client()
+        assert isinstance(own, LabClient)
+        token = own.csrf(path)
+        barrier.wait()
+        return own.post(
+            path, data={"password": "lab-raced-password", "csrf_token": token}
+        ).status_code
+
+    results = concurrently(4, use_token)
+    assert sorted(results) == [HTTPStatus.FOUND] + [HTTPStatus.NOT_FOUND] * 3, results
+
+
+def test_parallel_guesses_share_one_lockout(app: Flask, caplog: pytest.LogCaptureFixture) -> None:
+    def guess(barrier: threading.Barrier) -> int:
+        own = app.test_client()
+        assert isinstance(own, LabClient)
+        token = own.csrf()
+        barrier.wait()
+        data = {"username": "bob", "password": "wrong-guess", "csrf_token": token}
+        return own.post("/login", data=data).status_code
+
+    with caplog.at_level(logging.WARNING, logger="lab.security"):
+        assert set(concurrently(3 * MAX_FAILED_LOGINS, guess)) == {HTTPStatus.UNAUTHORIZED}
+    checked = [r for r in caplog.records if "reason=bad_password" in r.getMessage()]
+    assert 1 <= len(checked) <= MAX_FAILED_LOGINS, f"{len(checked)} passwords were checked"
+    bob = app.test_client()
+    assert isinstance(bob, LabClient)
+    assert bob.login("bob", seed.SEED_PASSWORDS["bob"]).status_code == HTTPStatus.UNAUTHORIZED
+
+
 # Through the real stack: proxy, app and the database volume.
 
 
@@ -389,3 +530,44 @@ def test_reset_restores_seed_data(lab: Lab) -> None:
         page = client.get("/invoices/1").text
         assert marker not in page
         assert seed.COMMENTS[0][2] in page
+
+
+BOB_ID = 1 + [name for name, _, _ in seed.USERS].index("bob")
+UNLOCK_BOB = (
+    "import sqlite3; c = sqlite3.connect('/data/lab.db');"
+    f" c.execute('UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = {BOB_ID}');"
+    " c.commit()"
+)
+
+
+@pytest.fixture
+def bob_unlocked_afterwards(lab: Lab) -> Iterator[None]:
+    yield
+    unlock = lab.exec("app", "python", "-c", UNLOCK_BOB)
+    assert unlock.returncode == 0, unlock.stderr
+
+
+@pytest.mark.docker
+@pytest.mark.usefixtures("bob_unlocked_afterwards")
+def test_stack_parallel_guesses_share_one_lockout(lab: Lab) -> None:
+    """Through the proxy and waitress's threads: more parallel guesses than the limit."""
+    base_url = f"http://127.0.0.1:{lab.port}"
+
+    def guess(barrier: threading.Barrier) -> int:
+        with httpx.Client(base_url=base_url, timeout=30) as client:
+            match = CSRF.search(client.get("/login").text)
+            assert match
+            barrier.wait()
+            data = {"username": "bob", "password": "wrong-guess", "csrf_token": match[1]}
+            return client.post("/login", data=data).status_code
+
+    assert set(concurrently(4 * MAX_FAILED_LOGINS, guess)) == {HTTPStatus.UNAUTHORIZED}
+    with httpx.Client(base_url=base_url, timeout=30) as client:
+        match = CSRF.search(client.get("/login").text)
+        assert match
+        data = {"username": "bob", "password": seed.SEED_PASSWORDS["bob"], "csrf_token": match[1]}
+        assert client.post("/login", data=data).status_code == HTTPStatus.UNAUTHORIZED
+
+    logs = lab.compose("logs", "--no-log-prefix", "app", check=True).stdout
+    checked = re.findall(rf"reason=bad_password user_id={BOB_ID}\b", logs)
+    assert 1 <= len(checked) <= MAX_FAILED_LOGINS, f"{len(checked)} passwords were checked"

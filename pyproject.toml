@@ -26,8 +26,10 @@ dev = [
 [tool.uv]
 package = false
 default-groups = ["exploits", "dev"]
-# New releases wait out a 14-day cooldown before they are adopted.
-exclude-newer = "2026-11-19T00:00:00Z"
+# Dependency cooldown: resolve only releases at least 14 days old, counted from when the
+# lock is made (uv's relative exclude-newer). .github/dependabot.yml waits the same 14
+# days, so its uv updates can always lock.
+exclude-newer = "14 days"
 
 [tool.ruff]
 line-length = 100

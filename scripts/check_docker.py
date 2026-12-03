@@ -26,6 +26,9 @@ from typing import Any
 LOG = logging.getLogger("check_docker")
 MIN_ENGINE = (28, 0, 0)
 MIN_ENGINE_TEXT = "Docker Engine 28.0.0 or newer is required"
+# CVE-2025-54388: from 28.2.0 until 28.3.3, a firewalld reload could make ports published
+# on a loopback address reachable from the local network (GHSA-x4rx-4gw3-53p4).
+CVE_2025_54388 = ((28, 2, 0), (28, 3, 3))
 GATEWAY_MODE_OPTION = "com.docker.network.bridge.gateway_mode_ipv4"
 EXIT_OK = 0
 EXIT_FAIL = 1
@@ -48,6 +51,13 @@ def engine_problem(version_text: str) -> str | None:
         return f"{MIN_ENGINE_TEXT}; could not read the engine version from {version_text!r}"
     if version < MIN_ENGINE:
         return f"{MIN_ENGINE_TEXT}; this engine is {version_text.strip()}"
+    first_bad, fixed = CVE_2025_54388
+    if first_bad <= version < fixed:
+        return (
+            f"Docker Engine {version_text.strip()} has CVE-2025-54388: after a firewalld "
+            "reload, the lab's port on 127.0.0.1 could be reachable from your local network. "
+            "Docker Engine 28.3.3 or newer fixes it; upgrade Docker"
+        )
     return None
 
 

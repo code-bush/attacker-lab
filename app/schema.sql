@@ -45,3 +45,13 @@ CREATE TABLE outbox (
     body       TEXT NOT NULL,
     created_at REAL NOT NULL
 );
+
+-- Server-side sessions. The cookie carries an opaque ID; only its SHA-256 is kept here.
+CREATE TABLE sessions (
+    id_hash    TEXT PRIMARY KEY,
+    data       TEXT    NOT NULL,              -- JSON
+    user_id    INTEGER REFERENCES users (id), -- NULL until sign-in
+    created_at REAL    NOT NULL,              -- Unix time; absolute expiry counts from here
+    last_seen  REAL    NOT NULL               -- Unix time; idle expiry counts from here
+);
+CREATE INDEX sessions_user_id ON sessions (user_id);

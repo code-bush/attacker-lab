@@ -162,6 +162,29 @@ jobs:
           --output-file "$RUNNER_TEMP/app-requirements.txt"
       - run: uv run pip-audit --strict --disable-pip -r "$RUNNER_TEMP/app-requirements.txt"
 
+  licences:
+    name: licences (the app's dependencies)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      # An environment holding exactly what the app image installs, and nothing else (no
+      # pip, no dev tools), so the check sees only the app's runtime dependencies.
+      - run: >-
+          uv export --locked --no-default-groups --no-emit-project --format requirements-txt
+          --output-file "$RUNNER_TEMP/app-requirements.txt"
+      - run: uv venv --python 3.13 "$RUNNER_TEMP/app-env"
+      - run: >-
+          uv pip install --python "$RUNNER_TEMP/app-env/bin/python" --require-hashes --no-deps
+          -r "$RUNNER_TEMP/app-requirements.txt"
+      - run: '"$RUNNER_TEMP/app-env/bin/python" scripts/check_licences.py'
+
   gitleaks:
     name: gitleaks (whole history)
     runs-on: ubuntu-24.04

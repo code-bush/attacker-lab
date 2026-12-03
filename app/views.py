@@ -20,6 +20,7 @@ from flask import (
 from flask.typing import ResponseReturnValue
 from werkzeug.wrappers import Response as BaseResponse
 
+from app import sessions
 from app.db import get_db
 from app.passwords import DUMMY_HASH, hash_password, verify_password
 from app.security import (
@@ -60,54 +61,64 @@ def login() -> ResponseReturnValue:
     password = request.form.get("password", "")
     db = get_db()
     user = db.execute(
-        "SELECT id, password_hash, failed_logins, locked_until FROM users WHERE username = ?",
-        (username,),
+        "SELECT id, password_hash FROM users WHERE username = ?", (username,)
     ).fetchone()
     now = time.time()
     if user is None:
         verify_password(password, DUMMY_HASH)  # same cost as a real check
         SECURITY_LOG.warning("event=login_failed reason=unknown_user")
-    elif user["locked_until"] is not None and user["locked_until"] > now:
+        return login_failed()
+
+    # Lockout: the attempt is counted before the password is checked, in one statement,
+    # so parallel guesses cannot share a count. No row back means the account is locked,
+    # or MAX_FAILED_LOGINS attempts are already being checked.
+    with db:
+        attempt = db.execute(
+            "UPDATE users SET failed_logins = failed_logins + 1"
+            " WHERE id = ? AND (locked_until IS NULL OR locked_until <= ?) AND failed_logins < ?"
+            " RETURNING failed_logins",
+            (user["id"], now, MAX_FAILED_LOGINS),
+        ).fetchone()
+    if attempt is None:
         verify_password(password, DUMMY_HASH)
         SECURITY_LOG.warning("event=login_failed reason=locked user_id=%d", user["id"])
-    elif verify_password(password, user["password_hash"]):
-        with db:
-            db.execute(
-                "UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?",
-                (user["id"],),
-            )
-        # A fresh session at sign-in: nothing set before it carries over.
-        session.clear()
-        session["user_id"] = user["id"]
-        csrf_token()
-        SECURITY_LOG.info("event=login_ok user_id=%d", user["id"])
-        return redirect(url_for("lab.invoices"))
-    else:
-        record_failed_login(db, user, now)
+        return login_failed()
+
+    if not verify_password(password, user["password_hash"]):
+        lock = attempt["failed_logins"] >= MAX_FAILED_LOGINS
+        if lock:
+            with db:
+                db.execute(
+                    "UPDATE users SET failed_logins = 0, locked_until = ? WHERE id = ?",
+                    (now + LOCKOUT_SECONDS, user["id"]),
+                )
+        SECURITY_LOG.warning(
+            "event=login_failed reason=bad_password user_id=%d locked=%s", user["id"], lock
+        )
+        return login_failed()
+
+    with db:
+        db.execute(
+            "UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?", (user["id"],)
+        )
+    # A new session at sign-in: nothing from before carries over, and a session ID an
+    # attacker planted before sign-in is thrown away.
+    session.clear()
+    sessions.rotate(session)
+    session["user_id"] = user["id"]
+    csrf_token()
+    SECURITY_LOG.info("event=login_ok user_id=%d", user["id"])
+    return redirect(url_for("lab.invoices"))
+
+
+def login_failed() -> ResponseReturnValue:
     flash(LOGIN_FAILED)
     return render_template("login.html"), 401
 
 
-def record_failed_login(db: sqlite3.Connection, user: sqlite3.Row, now: float) -> None:
-    failures = user["failed_logins"] + 1
-    locked_until = None
-    if failures >= MAX_FAILED_LOGINS:
-        failures, locked_until = 0, now + LOCKOUT_SECONDS
-    with db:
-        db.execute(
-            "UPDATE users SET failed_logins = ?, locked_until = ? WHERE id = ?",
-            (failures, locked_until, user["id"]),
-        )
-    SECURITY_LOG.warning(
-        "event=login_failed reason=bad_password user_id=%d locked=%s",
-        user["id"],
-        locked_until is not None,
-    )
-
-
 @bp.post("/logout")
 def logout() -> BaseResponse:
-    session.clear()
+    sessions.destroy(session)
     return redirect(url_for("lab.login"))
 
 
@@ -211,7 +222,8 @@ def reset_request() -> ResponseReturnValue:
     return redirect(url_for("lab.reset_request"))
 
 
-def usable_reset(token: str) -> sqlite3.Row:
+def usable_reset(token: str) -> None:
+    """404 unless the token is open and unexpired. Shows the form; spending it is atomic."""
     reset = (
         get_db()
         .execute(
@@ -224,35 +236,47 @@ def usable_reset(token: str) -> sqlite3.Row:
     if reset is None:
         SECURITY_LOG.warning("event=reset_rejected")
         abort(404)
-    return reset
 
 
 @bp.route("/reset/<token>", methods=["GET", "POST"])
 def reset_password(token: str) -> ResponseReturnValue:
-    reset = usable_reset(token)
+    usable_reset(token)
     if request.method == "GET":
         return render_template("reset_password.html")
     password = request.form.get("password", "")
     if len(password) < MIN_PASSWORD_LENGTH:
         flash(f"Choose a password of at least {MIN_PASSWORD_LENGTH} characters.")
         return render_template("reset_password.html"), 400
+    new_hash = hash_password(password)  # slow; done before the transaction
     db = get_db()
     now = time.time()
     with db:
+        # Spending the token is the check: of two requests with the same token, only one
+        # gets a row back.
+        spent = db.execute(
+            "UPDATE password_resets SET used_at = ?"
+            " WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? RETURNING user_id",
+            (now, token_hash(token), now),
+        ).fetchone()
+        if spent is None:
+            SECURITY_LOG.warning("event=reset_rejected reason=spent")
+            abort(404)
+        user_id: int = spent["user_id"]
         db.execute(
             "UPDATE users SET password_hash = ?, failed_logins = 0, locked_until = NULL"
             " WHERE id = ?",
-            (hash_password(password), reset["user_id"]),
+            (new_hash, user_id),
         )
-        # Spends this token and every other open token for the same account.
+        # Every other open token for the account is spent too.
         db.execute(
             "UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL",
-            (now, reset["user_id"]),
+            (now, user_id),
         )
-    SECURITY_LOG.info("event=password_reset user_id=%d", reset["user_id"])
-    session.clear()
-    flash("Password changed. Sign in with the new one.")
-    return redirect(url_for("lab.login"))
+        # Whoever held a session for this account is signed out.
+        sessions.end_user_sessions(db, user_id)
+    SECURITY_LOG.info("event=password_reset user_id=%d", user_id)
+    sessions.destroy(session)
+    return redirect(url_for("lab.login", reset="done"))
 
 
 @bp.get("/admin")

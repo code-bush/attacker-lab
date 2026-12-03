@@ -49,7 +49,8 @@ def check_csrf() -> None:
         return
     expected = session.get(CSRF_FIELD)
     sent = request.form.get(CSRF_FIELD, "")
-    if not isinstance(expected, str) or not hmac.compare_digest(expected, sent):
+    # Compared as bytes: compare_digest raises on non-ASCII str, which would be a 500.
+    if not isinstance(expected, str) or not hmac.compare_digest(expected.encode(), sent.encode()):
         SECURITY_LOG.warning("event=csrf_rejected path=%s", request.path)
         abort(400)
 
