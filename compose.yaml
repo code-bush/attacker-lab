@@ -1,0 +1,56 @@
+# Deliberately vulnerable training lab. Never expose to a network.
+#
+# Network layout:
+#   edge  normal bridge   proxy only; carries the one published port, on 127.0.0.1
+#   lab   internal: true  proxy, app, metadata; no route off the host
+# The app and the metadata service sit only on `lab`, so neither can reach the internet.
+# The proxy forwards to app:8000 and nothing else.
+name: attacker-lab
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: "no"
+
+services:
+  proxy:
+    <<: *hardening
+    build: ./proxy
+    image: attacker-lab/proxy:dev
+    ports:
+      - "127.0.0.1:${LAB_PORT:-8088}:8080"
+    tmpfs:
+      # Caddy's data and config directories (XDG_DATA_HOME, XDG_CONFIG_HOME).
+      - /data:uid=10003,gid=10003,mode=0700
+      - /config:uid=10003,gid=10003,mode=0700
+    networks: [edge, lab]
+    depends_on:
+      app:
+        condition: service_healthy
+
+  app:
+    <<: *hardening
+    build: ./app
+    image: attacker-lab/app:dev
+    networks: [lab]
+    depends_on:
+      metadata:
+        condition: service_healthy
+
+  metadata:
+    <<: *hardening
+    build: ./metadata
+    image: attacker-lab/metadata:dev
+    # Lets the non-root user bind port 80 without CAP_NET_BIND_SERVICE. The setting is
+    # scoped to this container's network namespace.
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 80
+    networks: [lab]
+
+networks:
+  edge: {}
+  lab:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated

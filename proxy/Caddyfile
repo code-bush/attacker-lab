@@ -1,0 +1,13 @@
+# The lab's only published entry point. Caddy forwards every request to the app and
+# nowhere else: one fixed upstream, no forward-proxy module, no admin API, no TLS
+# automation (so Caddy never reaches out for certificates).
+{
+	admin off
+	auto_https off
+	persist_config off
+	skip_install_trust
+}
+
+:8080 {
+	reverse_proxy app:8000
+}
