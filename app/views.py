@@ -1,8 +1,10 @@
 """Brightledger's pages: sign-in, invoices and their search, comments, payments, URL import,
 statements, password reset and admin."""
 
+import hashlib
 import math
 import re
+import secrets
 import sqlite3
 import time
 from pathlib import Path
@@ -404,6 +406,10 @@ def import_allowed_hosts() -> frozenset[str]:
     return cast("frozenset[str]", hosts)
 
 
+def token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
 @bp.route("/reset", methods=["GET", "POST"])
 def reset_request() -> ResponseReturnValue:
     if request.method == "GET":
@@ -412,24 +418,20 @@ def reset_request() -> ResponseReturnValue:
     db = get_db()
     user = db.execute("SELECT id, email FROM users WHERE username = ?", (username,)).fetchone()
     if user is not None:
+        token = secrets.token_urlsafe(32)
         now = time.time()
-        # VULNERABLE (a07-reset-token): the token is the time of the request. Do not copy.
-        token = str(int(now))
         # Built from the configured origin, never from the request's Host header.
         origin = setting_str(current_app, "ORIGIN")
         link = origin + url_for("lab.reset_password", token=token)
         with db:
-            # Another reset in the same second already holds this token: no second link.
-            inserted = db.execute(
-                "INSERT INTO password_resets (user_id, token, expires_at) VALUES (?, ?, ?)"
-                " ON CONFLICT (token) DO NOTHING",
-                (user["id"], token, now + RESET_TOKEN_SECONDS),
-            ).rowcount
-        # The link goes to the user's mailbox, a separate file (app/mailbox.py), not lab.db.
-        if inserted:
-            mailbox.send(
-                setting_str(current_app, "MAILBOX"), user["email"], RESET_SUBJECT, f"Open {link}"
+            db.execute(
+                "INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, ?)",
+                (user["id"], token_hash(token), now + RESET_TOKEN_SECONDS),
             )
+        # The link goes to the user's mailbox, a separate file (app/mailbox.py), not lab.db.
+        mailbox.send(
+            setting_str(current_app, "MAILBOX"), user["email"], RESET_SUBJECT, f"Open {link}"
+        )
         SECURITY_LOG.info("event=reset_requested user_id=%d", user["id"])
     flash(RESET_SENT)
     return redirect(url_for("lab.reset_request"))
@@ -441,8 +443,8 @@ def usable_reset(token: str) -> None:
         get_db()
         .execute(
             "SELECT id, user_id FROM password_resets"
-            " WHERE token = ? AND used_at IS NULL AND expires_at > ?",
-            (token, time.time()),
+            " WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?",
+            (token_hash(token), time.time()),
         )
         .fetchone()
     )
@@ -468,8 +470,8 @@ def reset_password(token: str) -> ResponseReturnValue:
         # gets a row back.
         spent = db.execute(
             "UPDATE password_resets SET used_at = ?"
-            " WHERE token = ? AND used_at IS NULL AND expires_at > ? RETURNING user_id",
-            (now, token, now),
+            " WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? RETURNING user_id",
+            (now, token_hash(token), now),
         ).fetchone()
         if spent is None:
             SECURITY_LOG.warning("event=reset_rejected reason=spent")

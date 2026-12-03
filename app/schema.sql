@@ -32,7 +32,7 @@ CREATE TABLE comments (
 CREATE TABLE password_resets (
     id         INTEGER PRIMARY KEY,
     user_id    INTEGER NOT NULL REFERENCES users (id),
-    token      TEXT    NOT NULL UNIQUE,        -- the token, as sent in the reset link
+    token_hash TEXT    NOT NULL UNIQUE,        -- SHA-256 of the token; the token is never stored
     expires_at REAL    NOT NULL,
     used_at    REAL
 );
