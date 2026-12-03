@@ -21,7 +21,7 @@ from werkzeug.test import TestResponse
 from app import BANNER, create_app, mailbox, seed, sessions
 from app.passwords import hash_password, verify_password
 from app.settings import setting_str
-from app.views import LOGIN_FAILED, RESET_SENT
+from app.views import LOGIN_FAILED, PAYMENT_REFUSED, RESET_SENT
 from exploits import _harness
 from tests.conftest import REPO, Lab, run
 
@@ -140,6 +140,7 @@ PAGES: list[tuple[str | None, str, str | None, HTTPStatus]] = [
         "alice",
         HTTPStatus.METHOD_NOT_ALLOWED,
     ),
+    ("/invoices/<int:invoice_id>/pay", "/invoices/1/pay", "alice", HTTPStatus.METHOD_NOT_ALLOWED),
     ("/invoices/import", "/invoices/import", "alice", HTTPStatus.METHOD_NOT_ALLOWED),
     ("/admin", "/admin", "admin", HTTPStatus.OK),
     ("/admin", "/admin", "alice", HTTPStatus.FORBIDDEN),
@@ -242,6 +243,85 @@ def test_comments_are_stored_and_shown(app: Flask) -> None:
     response = alice.post("/invoices/1/comments", data={"body": body, "csrf_token": token})
     assert response.status_code == HTTPStatus.FOUND
     assert body in alice.get("/invoices/1").get_data(as_text=True)
+
+
+def invoice_id(app: Flask, number: str) -> int:
+    with database(app) as conn:
+        row = conn.execute("SELECT id FROM invoices WHERE number = ?", (number,)).fetchone()
+    assert row is not None, number
+    invoice: int = row["id"]
+    return invoice
+
+
+def payments_of(app: Flask, number: str) -> list[tuple[int, str | None]]:
+    with database(app) as conn:
+        rows = conn.execute(
+            "SELECT p.amount_cents, p.discount_code FROM payments p"
+            " JOIN invoices i ON i.id = p.invoice_id WHERE i.number = ? ORDER BY p.id",
+            (number,),
+        ).fetchall()
+    return [(row["amount_cents"], row["discount_code"]) for row in rows]
+
+
+def pay(client: LabClient, invoice: int, code: str, total_cents: int) -> TestResponse:
+    token = client.csrf(f"/invoices/{invoice}")
+    return client.post(
+        f"/invoices/{invoice}/pay",
+        data={"csrf_token": token, "discount_code": code, "total_cents": str(total_cents)},
+    )
+
+
+def test_pay_your_sent_invoice_with_a_discount_code(app: Flask) -> None:
+    alice = signed_in(app, "alice")
+    inv = invoice_id(app, "INV-1001")
+    page = alice.get(f"/invoices/{inv}").get_data(as_text=True)
+    assert 'id="pay-form"' in page
+    assert 'data-amount-cents="125000"' in page
+    assert "data-discounts='{\"LAB10\": 10}'" in page
+    # The total the form's script sends for LAB10: 10% off 125000 pence.
+    response = pay(alice, inv, " lab10 ", 112500)
+    assert response.status_code == HTTPStatus.FOUND
+    assert payments_of(app, "INV-1001") == [(112500, "LAB10")]
+    paid = alice.get(f"/invoices/{inv}").get_data(as_text=True)
+    assert '<dd class="paid">£1125.00 with code LAB10</dd>' in paid
+    assert 'id="pay-form"' not in paid
+    again = pay(alice, inv, "LAB10", 112500)
+    assert again.status_code == HTTPStatus.CONFLICT
+    assert payments_of(app, "INV-1001") == [(112500, "LAB10")]
+
+
+def test_only_the_owner_pays_and_only_a_sent_invoice(app: Flask) -> None:
+    alice, bob, admin = (signed_in(app, name) for name in ("alice", "bob", "admin"))
+    inv = invoice_id(app, "INV-1001")
+    for other in (bob, admin):
+        assert 'id="pay-form"' not in other.get(f"/invoices/{inv}").get_data(as_text=True)
+        response = other.post(
+            f"/invoices/{inv}/pay",
+            data={"csrf_token": other.csrf("/invoices"), "total_cents": "125000"},
+        )
+        assert response.status_code == HTTPStatus.NOT_FOUND
+    # A paid invoice (INV-1002) and a draft (bob's INV-2002) offer no pay form and take none.
+    paid = invoice_id(app, "INV-1002")
+    assert 'id="pay-form"' not in alice.get(f"/invoices/{paid}").get_data(as_text=True)
+    assert pay(alice, paid, "", 48050).status_code == HTTPStatus.CONFLICT
+    draft = invoice_id(app, "INV-2002")
+    assert pay(bob, draft, "", 7999).status_code == HTTPStatus.CONFLICT
+    # No CSRF token, no payment.
+    no_token = alice.post(f"/invoices/{inv}/pay", data={"total_cents": "125000"})
+    assert no_token.status_code == HTTPStatus.BAD_REQUEST
+    for number in ("INV-1001", "INV-1002", "INV-2002"):
+        assert payments_of(app, number) == []
+
+
+@pytest.mark.parametrize("total", ["", "-1", "1.5", "abc", "1" * 10, "\u00b2"])
+def test_a_malformed_total_is_refused(app: Flask, total: str) -> None:
+    alice = signed_in(app, "alice")
+    inv = invoice_id(app, "INV-1001")
+    token = alice.csrf(f"/invoices/{inv}")
+    response = alice.post(f"/invoices/{inv}/pay", data={"csrf_token": token, "total_cents": total})
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert PAYMENT_REFUSED in response.get_data(as_text=True)
+    assert payments_of(app, "INV-1001") == []
 
 
 RESET_LINK = re.compile(r"http://127\.0\.0\.1:\d+(/reset/\S+)")

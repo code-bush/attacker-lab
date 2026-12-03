@@ -1,7 +1,8 @@
-"""Brightledger's pages: sign-in, invoices and their search, comments, URL import, password
-reset and admin."""
+"""Brightledger's pages: sign-in, invoices and their search, comments, payments, URL import,
+password reset and admin."""
 
 import http.client
+import re
 import sqlite3
 import time
 import urllib.request
@@ -25,6 +26,13 @@ from app import mailbox, sessions
 from app.db import get_db
 from app.invoices import get_invoice, search_invoices
 from app.passwords import DUMMY_HASH, hash_password, verify_password
+from app.payments import (
+    DISCOUNT_CODES,
+    MAX_CODE_LENGTH,
+    normalise_code,
+    payment_for,
+    record_payment,
+)
 from app.security import (
     SECURITY_LOG,
     admin_required,
@@ -46,6 +54,10 @@ IMPORT_FAILED = "Could not import an invoice from that URL."
 LOGIN_FAILED = "Wrong username or password, or the account is locked for a while."
 RESET_SENT = "If that account exists, a reset link is on its way."
 RESET_SUBJECT = "Reset your Brightledger password"
+PAYMENT_REFUSED = "That payment was refused; nothing was paid."
+NOT_PAYABLE = "This invoice is not waiting for payment."
+# A total in pence, as the pay form sends it: digits only, at most nine of them.
+TOTAL_CENTS = re.compile(r"[0-9]{1,9}")
 
 
 @bp.get("/healthz")
@@ -132,17 +144,24 @@ def invoices() -> ResponseReturnValue:
 @bp.get("/invoices/<int:invoice_id>")
 @login_required
 def invoice(invoice_id: int) -> ResponseReturnValue:
-    inv = visible_invoice(invoice_id)
-    comments = (
-        get_db()
-        .execute(
-            "SELECT c.body, c.created_at, u.username FROM comments c"
-            " JOIN users u ON u.id = c.author_id WHERE c.invoice_id = ? ORDER BY c.id",
-            (inv["id"],),
-        )
-        .fetchall()
+    return invoice_page(visible_invoice(invoice_id))
+
+
+def invoice_page(inv: sqlite3.Row) -> str:
+    """The invoice page: the invoice, its payment if any, its comments and its forms."""
+    db = get_db()
+    comments = db.execute(
+        "SELECT c.body, c.created_at, u.username FROM comments c"
+        " JOIN users u ON u.id = c.author_id WHERE c.invoice_id = ? ORDER BY c.id",
+        (inv["id"],),
+    ).fetchall()
+    return render_template(
+        "invoice.html",
+        invoice=inv,
+        comments=comments,
+        payment=payment_for(db, inv["id"]),
+        discounts=dict(DISCOUNT_CODES),
     )
-    return render_template("invoice.html", invoice=inv, comments=comments)
 
 
 @bp.post("/invoices/<int:invoice_id>/comments")
@@ -160,6 +179,34 @@ def add_comment(invoice_id: int) -> ResponseReturnValue:
                 " VALUES (?, ?, ?, ?)",
                 (inv["id"], current_user()["id"], body, time.time()),
             )
+    return redirect(url_for("lab.invoice", invoice_id=inv["id"]))
+
+
+@bp.post("/invoices/<int:invoice_id>/pay")
+@login_required
+def pay_invoice(invoice_id: int) -> ResponseReturnValue:
+    """Pay one of your own sent invoices, with an optional discount code. The pay form's
+    script works out the total with the discount and sends it as total_cents."""
+    inv = visible_invoice(invoice_id)
+    user = current_user()
+    if inv["owner_id"] != user["id"]:
+        abort(404)
+    code = normalise_code(request.form.get("discount_code", ""))
+    total = request.form.get("total_cents", "")
+    if len(code) > MAX_CODE_LENGTH or not TOTAL_CENTS.fullmatch(total):
+        flash(PAYMENT_REFUSED)
+        return invoice_page(inv), 400
+    # VULNERABLE (a06-discount): records the total the browser sent, whatever it says. Do not copy.
+    amount_cents = int(total)
+    if not record_payment(get_db(), inv["id"], user["id"], amount_cents, code or None):
+        flash(NOT_PAYABLE)
+        return invoice_page(inv), 409
+    SECURITY_LOG.info(
+        "event=invoice_paid user_id=%d invoice_id=%d amount_cents=%d",
+        user["id"],
+        inv["id"],
+        amount_cents,
+    )
     return redirect(url_for("lab.invoice", invoice_id=inv["id"]))
 
 

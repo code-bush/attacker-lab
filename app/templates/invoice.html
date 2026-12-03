@@ -8,6 +8,9 @@
   <dt>Status</dt><dd>{{ invoice['status'] }}</dd>
   <dt>Issued</dt><dd>{{ invoice['issued_on'] }}</dd>
   <dt>Owner</dt><dd>{{ invoice['owner'] }}</dd>
+  {% if payment %}
+  <dt>Paid</dt><dd class="paid">£{{ '%.2f' % (payment['amount_cents'] / 100) }}{% if payment['discount_code'] %} with code {{ payment['discount_code'] }}{% endif %}</dd>
+  {% endif %}
 </dl>
 <h2>Comments</h2>
 <ul class="comments">
@@ -23,4 +26,17 @@
   <label>Add a comment <textarea name="body" rows="3" maxlength="2000" required></textarea></label>
   <button type="submit">Post</button>
 </form>
+{% if invoice['status'] == 'sent' and invoice['owner_id'] == g.user['id'] %}
+<h2>Pay this invoice</h2>
+<p>{% for code, percent in discounts.items() %}Code <code>{{ code }}</code> takes {{ percent }}% off. {% endfor %}</p>
+<form id="pay-form" method="post" action="{{ url_for('lab.pay_invoice', invoice_id=invoice['id']) }}"
+      data-amount-cents="{{ invoice['amount_cents'] }}" data-discounts='{{ discounts|tojson }}'>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label>Discount code <input name="discount_code" maxlength="32" autocomplete="off"></label>
+  <input type="hidden" name="total_cents" value="{{ invoice['amount_cents'] }}">
+  <p>Total to pay: <output id="pay-total">£{{ '%.2f' % (invoice['amount_cents'] / 100) }}</output></p>
+  <button type="submit">Pay</button>
+</form>
+<script src="{{ url_for('static', filename='pay.js') }}" defer></script>
+{% endif %}
 {% endblock %}

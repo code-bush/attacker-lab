@@ -46,3 +46,13 @@ CREATE TABLE sessions (
     last_seen  REAL    NOT NULL               -- Unix time; idle expiry counts from here
 );
 CREATE INDEX sessions_user_id ON sessions (user_id);
+
+-- A payment for an invoice. Nothing real: no card or bank details, only what was recorded.
+CREATE TABLE payments (
+    id            INTEGER PRIMARY KEY,
+    invoice_id    INTEGER NOT NULL REFERENCES invoices (id),
+    paid_by       INTEGER NOT NULL REFERENCES users (id),
+    amount_cents  INTEGER NOT NULL CHECK (amount_cents >= 0),
+    discount_code TEXT,                         -- NULL when none was given
+    paid_at       REAL    NOT NULL              -- Unix time
+);

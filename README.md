@@ -12,8 +12,8 @@ holes planted in it, one per exercise. You start it on your own machine, break i
 browser, `curl` and the ready-made Python scripts in `exploits/`, and then read and run the
 fix for each hole.
 
-Brightledger has users, invoices, comments on invoices, a password reset, and an admin
-page. A second container plays a cloud metadata service that hands out fake credentials,
+Brightledger has users, invoices, comments on invoices, a pay form for invoices, a password
+reset, and an admin page. A second container plays a cloud metadata service that hands out fake credentials,
 the target of the SSRF exercise. Nothing in the lab is real: the accounts, invoices,
 email addresses and credentials are all made up, and the credentials contain `EXAMPLE` or
 start with `lab-`.
@@ -124,6 +124,7 @@ as the posts are published.
 | `a04-password-hashing` | A04 Cryptographic Failures | *(not published yet)* |
 | `a05-sqli` | A05 Injection | *(not published yet)* |
 | `a05-xss` | A05 Injection | *(not published yet)* |
+| `a06-discount` | A06 Insecure Design | *(not published yet)* |
 | `a07-lockout` | A07 Authentication Failures | *(not published yet)* |
 | `a07-reset-token` | A07 Authentication Failures | *(not published yet)* |
 | `a07-session-fixation` | A07 Authentication Failures | *(not published yet)* |

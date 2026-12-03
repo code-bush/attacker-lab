@@ -83,3 +83,10 @@ paths = [
     "app/views.py",
     "tests/test_session_fixation.py",
 ]
+
+[a06-discount]
+paths = [
+    "app/payments.py",
+    "app/views.py",
+    "tests/test_discount.py",
+]
