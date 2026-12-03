@@ -83,7 +83,7 @@ jobs:
         run: uv run pytest -v -m docker
 
   bandit:
-    name: bandit (against its baseline)
+    name: bandit (against the expected findings)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -95,9 +95,16 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: false
       - run: uv sync --locked
-      - run: >-
-          uv run bandit -r app exploits metadata scripts
-          -c pyproject.toml -b security/bandit-baseline.json
+      # --exit-zero: findings are judged by the checker below, against the planted ones.
+      # A bandit crash still fails this step, and an empty or unreadable report fails the next.
+      - name: bandit
+        run: >-
+          uv run bandit -r app exploits metadata scripts -c pyproject.toml
+          --exit-zero -f json -o "$RUNNER_TEMP/bandit.json"
+      - name: Findings match security/bandit-expected.json
+        run: >-
+          uv run python -m scripts.check_findings bandit
+          "$RUNNER_TEMP/bandit.json" security/bandit-expected.json
 
   semgrep:
     name: semgrep (against the expected findings)
@@ -140,7 +147,9 @@ jobs:
           uv run semgrep scan --metrics=off --disable-version-check "${configs[@]}" \
             --json --output "$RUNNER_TEMP/semgrep.json" app exploits metadata scripts
       - name: Findings match security/semgrep-expected.json
-        run: uv run python scripts/check_semgrep.py "$RUNNER_TEMP/semgrep.json" security/semgrep-expected.json
+        run: >-
+          uv run python -m scripts.check_findings semgrep
+          "$RUNNER_TEMP/semgrep.json" security/semgrep-expected.json
 
   pip-audit:
     name: pip-audit (the app's dependencies)

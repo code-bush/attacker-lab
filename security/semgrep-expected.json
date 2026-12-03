@@ -1,20 +1,17 @@
 [
   {
+    "id": "a01-ssrf",
+    "rule": "python.lang.security.audit.dynamic-urllib-use-detected",
+    "path": "app/views.py"
+  },
+  {
     "id": "a04-password-hashing",
     "rule": "python.lang.security.insecure-hash-algorithm-md5",
-    "path": "app/passwords.py",
-    "line": 13
+    "path": "app/passwords.py"
   },
   {
     "id": "a04-password-hashing",
     "rule": "python.lang.security.audit.md5-used-as-password",
-    "path": "app/passwords.py",
-    "line": 13
-  },
-  {
-    "id": "a01-ssrf",
-    "rule": "python.lang.security.audit.dynamic-urllib-use-detected",
-    "path": "app/views.py",
-    "line": 195
+    "path": "app/passwords.py"
   }
 ]

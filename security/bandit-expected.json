@@ -1,0 +1,12 @@
+[
+  {
+    "id": "a01-ssrf",
+    "rule": "B310",
+    "path": "app/views.py"
+  },
+  {
+    "id": "a04-password-hashing",
+    "rule": "B324",
+    "path": "app/passwords.py"
+  }
+]

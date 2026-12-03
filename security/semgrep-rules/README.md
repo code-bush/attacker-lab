@@ -35,12 +35,13 @@ configs=(); for d in python/lang/security python/flask/security python/jinja2/se
     html/security; do configs+=(--config "/tmp/semgrep-rules/$d"); done
 uv run semgrep scan --metrics=off "${configs[@]}" --json --output /tmp/semgrep.json \
     app exploits metadata scripts
-uv run python scripts/check_semgrep.py /tmp/semgrep.json security/semgrep-expected.json
+uv run python -m scripts.check_findings semgrep /tmp/semgrep.json security/semgrep-expected.json
 ```
 
 ## Expected findings
 
 `security/semgrep-expected.json` lists every finding semgrep should report: the planted
-flaws, each with its exercise ID, rule, path and line, and a `VULNERABLE (<id>)` comment on
-the line before it in the code. `scripts/check_semgrep.py` fails CI on any finding not in
-the list and on any listed finding semgrep no longer reports.
+flaws, each with its exercise ID, rule and path (no line number), and a `VULNERABLE (<id>)`
+comment on the line before it in the code. `scripts/check_findings.py` fails CI on any
+finding without that marker or not in the list, and on any listed finding semgrep no longer
+reports. `security/bandit-expected.json` does the same for bandit.

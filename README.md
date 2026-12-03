@@ -155,9 +155,11 @@ uv run pytest                   # also starts the lab with make up and runs the 
 ```
 
 - Every planted flaw carries a `VULNERABLE (<id>)` comment on the line before it.
-- `bandit` runs against `security/bandit-baseline.json` and `semgrep` against
-  `security/semgrep-expected.json`. Both list only planted findings, and
-  `tests/test_markers.py` checks that each one has its marker. Any other finding fails CI.
+- `bandit` and `semgrep` reports are checked against `security/bandit-expected.json` and
+  `security/semgrep-expected.json` by `scripts/check_findings.py`. Each entry names an
+  exercise, a rule and a file, with no line number. A reported finding counts only if the
+  line before it has its `VULNERABLE (<id>)` marker; any other finding, or a planted one
+  the scanner stops reporting, fails CI.
   Why the semgrep rules are fetched rather than kept here:
   [security/semgrep-rules/README.md](security/semgrep-rules/README.md).
 - Dependencies are pinned in `uv.lock`, actions by commit SHA and images by digest. New
