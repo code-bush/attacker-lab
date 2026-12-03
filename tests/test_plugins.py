@@ -1,7 +1,9 @@
 """Invoice export plugins: the admin installs and removes them, the invoice page runs them.
 
 What a plugin is and where it lives: app/plugins.py. These tests use harmless plugins that
-return text built from the invoice.
+return text built from the invoice, signed with a key made for each test; the app trusts
+that key's public half (PLUGIN_PUBLIC_KEY). What the signature check refuses:
+tests/test_plugin_signing.py.
 """
 
 import io
@@ -10,6 +12,8 @@ from http import HTTPStatus
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from flask import Flask
 from werkzeug.test import TestResponse
 
@@ -24,9 +28,31 @@ LISTED = re.compile(r'class="plugin-id">([0-9a-f]{16})<')
 
 
 @pytest.fixture
-def app(tmp_path: Path) -> Flask:
-    app = create_app({"DATABASE": str(tmp_path / "lab.db"), "LAB_PORT": PORT})
+def signing_key() -> Ed25519PrivateKey:
+    """A key made for one test and never written anywhere."""
+    return Ed25519PrivateKey.generate()
+
+
+def public_key_file(key: Ed25519PrivateKey, path: Path) -> Path:
+    path.write_bytes(
+        key.public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+    )
+    return path
+
+
+@pytest.fixture
+def app(tmp_path: Path, signing_key: Ed25519PrivateKey) -> Flask:
+    app = create_app(
+        {
+            "DATABASE": str(tmp_path / "lab.db"),
+            "LAB_PORT": PORT,
+            "PLUGIN_PUBLIC_KEY": str(public_key_file(signing_key, tmp_path / "plugins.pub")),
+        }
+    )
     app.test_client_class = LabClient
+    app.extensions["test_signing_key"] = signing_key
     return app
 
 
@@ -34,11 +60,30 @@ def plugin_dir(app: Flask) -> Path:
     return Path(setting_str(app, "PLUGIN_DIR"))
 
 
-def upload(client: LabClient, source: bytes, filename: str = "export.py") -> TestResponse:
+def signer_of(app: Flask) -> Ed25519PrivateKey:
+    key: object = app.extensions["test_signing_key"]
+    assert isinstance(key, Ed25519PrivateKey)
+    return key
+
+
+def upload(
+    client: LabClient,
+    source: bytes,
+    filename: str = "export.py",
+    signature: bytes | None = None,
+) -> TestResponse:
+    """Upload a plugin with its signature: by default the test key's over source."""
+    assert isinstance(client.application, Flask)
+    if signature is None:
+        signature = signer_of(client.application).sign(source)
     token = client.csrf("/admin/plugins")
     return client.post(
         "/admin/plugins",
-        data={"csrf_token": token, "plugin": (io.BytesIO(source), filename)},
+        data={
+            "csrf_token": token,
+            "plugin": (io.BytesIO(source), filename),
+            "signature": (io.BytesIO(signature), filename + ".sig"),
+        },
         content_type="multipart/form-data",
     )
 
@@ -57,8 +102,11 @@ def test_admin_installs_a_plugin_and_the_invoice_page_exports_with_it(app: Flask
     response = upload(admin, EXPORT, filename="../../../srv/app/views.py")
     assert response.status_code == HTTPStatus.FOUND
     [plugin_id] = listed(admin)
-    # The server picks the file name; the client's never reaches the path.
-    assert sorted(p.name for p in plugin_dir(app).iterdir()) == [f"{plugin_id}.py"]
+    # The server picks the file names; the client's never reaches the path.
+    assert sorted(p.name for p in plugin_dir(app).iterdir()) == [
+        f"{plugin_id}.py",
+        f"{plugin_id}.py.sig",
+    ]
     assert (plugin_dir(app) / f"{plugin_id}.py").read_bytes() == EXPORT
     alice = signed_in(app, "alice")
     page = alice.get("/invoices/1").get_data(as_text=True)

@@ -10,7 +10,9 @@ environment unless a test passes them in ``config``:
 
 The reader's mailbox (app/mailbox.py) is mailbox.db in the same directory as the database,
 unless a test passes MAILBOX. Uploaded invoice export plugins (app/plugins.py) live in
-plugins/ in that directory too, unless a test passes PLUGIN_DIR.
+plugins/ in that directory too, unless a test passes PLUGIN_DIR. A plugin runs only with a
+signature from the key in PLUGIN_PUBLIC_KEY, by default app/keys/plugin-signing.pub.pem,
+which is built into the image; a test passes its own.
 
 - LAB_ADMIN_PASSWORD  the admin's password for a new database; unset, a random one
                       (app/seed.py), written once to admin-password next to the database.
@@ -29,7 +31,7 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.wrappers import Response
 
-from app import db, mailbox, security, seed, sessions
+from app import db, mailbox, plugins, security, seed, sessions
 from app.settings import setting, setting_str
 from app.views import bp
 
@@ -38,6 +40,7 @@ DEFAULT_PORT = 8088
 DEFAULT_DATABASE = "/data/lab.db"
 MAILBOX_FILE = "mailbox.db"
 PLUGIN_DIR_NAME = "plugins"
+PLUGIN_PUBLIC_KEY = Path(__file__).parent / "keys" / "plugin-signing.pub.pem"
 MAX_PORT = 65535
 
 
@@ -79,6 +82,12 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
     if "PLUGIN_DIR" not in app.config:
         database = Path(setting_str(app, "DATABASE"))
         app.config["PLUGIN_DIR"] = str(database.with_name(PLUGIN_DIR_NAME))
+    if "PLUGIN_PUBLIC_KEY" not in app.config:
+        app.config["PLUGIN_PUBLIC_KEY"] = str(PLUGIN_PUBLIC_KEY)
+    # Read at start: a missing or wrong key stops the app rather than the first export.
+    app.extensions["plugin_key"] = plugins.load_public_key(
+        Path(setting_str(app, "PLUGIN_PUBLIC_KEY"))
+    )
     if "LAB_PORT" not in app.config:
         app.config["LAB_PORT"] = _port_from_env()
     port = setting(app, "LAB_PORT")

@@ -24,9 +24,21 @@ EXIT_REFUSED = 1
 EXIT_EMPTY = 2
 
 # Permissive licences only. ZPL-2.1 is here for waitress, the app's WSGI server: a
-# permissive, OSI-approved licence with no copyleft terms.
+# permissive, OSI-approved licence with no copyleft terms. MIT-0 is here for cffi, which
+# cryptography needs: MIT No Attribution, OSI-approved, the MIT licence without even its
+# notice requirement.
 ALLOWED = frozenset(
-    {"MIT", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "ISC", "PSF-2.0", "MPL-2.0", "ZPL-2.1"}
+    {
+        "MIT",
+        "MIT-0",
+        "BSD-2-Clause",
+        "BSD-3-Clause",
+        "Apache-2.0",
+        "ISC",
+        "PSF-2.0",
+        "MPL-2.0",
+        "ZPL-2.1",
+    }
 )
 # Trove classifiers name a licence family; BSD's covers both the 2- and 3-clause forms,
 # which are both allowed.

@@ -143,6 +143,23 @@ Its material is `exercises/a03/`, the dependency list of a made-up project pinne
 releases with known advisories. It is never installed or imported; `make a03-audit` audits
 it and writes a CycloneDX SBOM of it (see [exercises/a03/README.md](exercises/a03/README.md)).
 
+Invoice export plugins (`a08-plugin-signing`) must be signed once the fix is in. The lab
+trusts one Ed25519 public key, `app/keys/plugin-signing.pub.pem`, built into the app
+image, and runs a plugin only with a detached signature from it over the plugin's exact
+bytes. `exercises/a08/invoice_summary.py` is a sample plugin, and `invoice_summary.py.sig`
+is its signature: install both on the admin's plugin page. The repository holds **no
+private key**. The sample was signed with a throwaway key made in memory for that one
+signature and never saved, so nobody can sign another plugin for the lab's key. To sign
+your own plugins, make your own key outside this checkout and build the lab with its
+public half:
+
+```console
+openssl genpkey -algorithm ed25519 -out ~/lab-plugin-key.pem        # keep it out of the repo
+openssl pkey -in ~/lab-plugin-key.pem -pubout -out app/keys/plugin-signing.pub.pem
+openssl pkeyutl -sign -inkey ~/lab-plugin-key.pem -rawin -in my_plugin.py -out my_plugin.py.sig
+make reset                                                          # rebuilds the image
+```
+
 `a09-logging` asks whether the app records attacks at all. Its exploit reads the app's log
 rather than attacking it: `make a09-log` replays a failed sign-in, an ordinary user refused
 the admin page and an admin opening it, then saves the app container's log to
