@@ -21,6 +21,8 @@ def get_invoice(db: sqlite3.Connection, invoice_id: int) -> sqlite3.Row | None:
 def search_invoices(db: sqlite3.Connection, user: sqlite3.Row, term: str) -> list[sqlite3.Row]:
     """The invoices whose customer or number contains ``term``, among those the user may
     see: their own, or every invoice for an admin."""
+    # The user's ID and role, and the term, are formatted into the SQL text: a quote in the
+    # term ends the LIKE string, and whatever follows it is read as SQL.
     owner = f"(i.owner_id = {user['id']} OR '{user['role']}' = 'admin')"
     terms = f"(i.customer LIKE '%{term}%' OR i.number LIKE '%{term}%')"
     # VULNERABLE (a05-sqli): the search term is pasted into the SQL text. Do not copy.
