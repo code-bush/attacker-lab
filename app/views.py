@@ -191,7 +191,8 @@ def import_invoice() -> ResponseReturnValue:
     """Fetch an invoice from a URL and show what came back."""
     url = request.form.get("url", "").strip()
     try:
-        # VULNERABLE (a01-ssrf): fetches any URL it is given, internal ones too. Do not copy.
+        # Any scheme urllib knows, file:// included, to any host, internal ones too.
+        # VULNERABLE (a01-ssrf): fetches any URL it is given. Do not copy.
         with urllib.request.urlopen(url, timeout=IMPORT_TIMEOUT_SECONDS) as response:
             body: bytes = response.read(MAX_IMPORT_BYTES)
     except (OSError, ValueError, http.client.HTTPException) as exc:
