@@ -7,6 +7,7 @@ dependencies = []
 
 [dependency-groups]
 dev = [
+    "bandit==1.9.4",
     "pyright==1.1.414",
     "pytest==9.2.0",
     "ruff==0.17.5",
@@ -23,6 +24,11 @@ target-version = "py313"
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "UP", "N", "SIM", "PT", "RUF", "T20", "PL"]
+
+[tool.bandit]
+# Lab code only. Tests drive docker and make through subprocess with fixed argument
+# lists and use assert by design; they are not part of the lab a reader runs.
+exclude_dirs = ["tests", ".venv"]
 
 [tool.pyright]
 include = ["app", "metadata", "scripts", "tests"]

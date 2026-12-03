@@ -1,0 +1,140 @@
+"""The Docker checks around `make up`, with docker stubbed out: no Docker needed."""
+
+import json
+import os
+import stat
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from scripts import check_docker
+from tests.conftest import REPO, free_port
+
+ISOLATED_NETWORK: dict[str, Any] = {
+    "Name": "attacker-lab_lab",
+    "Internal": True,
+    "Options": {check_docker.GATEWAY_MODE_OPTION: "isolated"},
+    "IPAM": {"Driver": "default", "Config": [{"Subnet": "172.30.0.0/16"}]},
+}
+# What an engine older than 28.0.0 gives back: the option is kept as an unknown string,
+# and the bridge still gets a gateway address on the host.
+OLD_ENGINE_NETWORK: dict[str, Any] = ISOLATED_NETWORK | {
+    "IPAM": {"Driver": "default", "Config": [{"Subnet": "172.30.0.0/16", "Gateway": "172.30.0.1"}]}
+}
+
+
+@pytest.mark.parametrize("version", ["28.0.0", "28.0.1", "28.5", "29.9.2", "30.0.0-rc.1"])
+def test_engine_version_accepted(version: str) -> None:
+    assert check_docker.engine_problem(version) is None
+
+
+@pytest.mark.parametrize("version", ["27.5.1", "27.99.99", "20.10.24", "1.13.1"])
+def test_engine_version_too_old(version: str) -> None:
+    problem = check_docker.engine_problem(version)
+    assert problem is not None
+    assert "Docker Engine 28.0.0 or newer is required" in problem
+
+
+@pytest.mark.parametrize("version", ["", "unknown", "v28", "twenty-eight", "28"])
+def test_engine_version_unreadable_fails(version: str) -> None:
+    problem = check_docker.engine_problem(version)
+    assert problem is not None
+    assert "Docker Engine 28.0.0 or newer is required" in problem
+
+
+def test_isolated_network_passes() -> None:
+    assert check_docker.network_problem(ISOLATED_NETWORK) is None
+
+
+UNISOLATED: list[tuple[dict[str, Any], str]] = [
+    (OLD_ENGINE_NETWORK, "gateway"),
+    (ISOLATED_NETWORK | {"Options": {}}, check_docker.GATEWAY_MODE_OPTION),
+    (ISOLATED_NETWORK | {"Options": None}, check_docker.GATEWAY_MODE_OPTION),
+    (ISOLATED_NETWORK | {"Internal": False}, "not internal"),
+]
+
+
+@pytest.mark.parametrize(
+    ("network", "expected"),
+    UNISOLATED,
+    ids=["host-gateway", "option-absent", "options-null", "not-internal"],
+)
+def test_unisolated_network_fails(network: dict[str, Any], expected: str) -> None:
+    problem = check_docker.network_problem(network)
+    assert problem is not None
+    assert expected in problem
+
+
+FAKE_DOCKER = """#!{python}
+import json, os, sys
+args = sys.argv[1:]
+with open(os.environ["FAKE_DOCKER_LOG"], "a") as log:
+    log.write(" ".join(args) + "\\n")
+if args[:1] == ["version"]:
+    sys.stdout.write(os.environ["FAKE_ENGINE_VERSION"] + "\\n")
+elif args[:2] == ["compose", "config"]:
+    sys.stdout.write(json.dumps({{"name": "fake", "networks": {{"lab": {{"name": "fake_lab"}}}}}}))
+elif args[:2] == ["network", "inspect"]:
+    sys.stdout.write(os.environ["FAKE_NETWORK_JSON"])
+sys.exit(0)
+"""
+
+
+def make_up(tmp_path: Path, version: str, network: dict[str, Any]) -> tuple[int, str, list[str]]:
+    """Run `make up` with a fake `docker` first on PATH; return exit, output, docker calls."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "docker"
+    fake.write_text(FAKE_DOCKER.format(python=sys.executable))
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    log = tmp_path / "docker-calls.log"
+    log.touch()
+    env = os.environ | {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "FAKE_DOCKER_LOG": str(log),
+        "FAKE_ENGINE_VERSION": version,
+        "FAKE_NETWORK_JSON": json.dumps([network]),
+        "LAB_PORT": str(free_port()),
+        "PYTHON": sys.executable,
+    }
+    result = subprocess.run(
+        ["make", "--no-print-directory", "up"],
+        cwd=REPO,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    return result.returncode, result.stdout + result.stderr, log.read_text().splitlines()
+
+
+def test_make_up_refuses_an_old_engine_before_starting(tmp_path: Path) -> None:
+    code, output, calls = make_up(tmp_path, "27.5.1", ISOLATED_NETWORK)
+    assert code != 0, output
+    assert "Docker Engine 28.0.0 or newer is required" in output
+    assert not any(call.startswith("compose up") for call in calls), calls
+
+
+def test_make_up_refuses_an_unreadable_engine_version(tmp_path: Path) -> None:
+    code, output, calls = make_up(tmp_path, "garbage", ISOLATED_NETWORK)
+    assert code != 0, output
+    assert "Docker Engine 28.0.0 or newer is required" in output
+    assert not any(call.startswith("compose up") for call in calls), calls
+
+
+def test_make_up_stops_the_lab_when_the_network_is_not_isolated(tmp_path: Path) -> None:
+    code, output, calls = make_up(tmp_path, "28.0.0", OLD_ENGINE_NETWORK)
+    assert code != 0, output
+    assert "gateway" in output
+    up_index = next(i for i, call in enumerate(calls) if call.startswith("compose up"))
+    assert any(call.startswith("compose down") for call in calls[up_index:]), calls
+
+
+def test_make_up_succeeds_with_an_isolated_network(tmp_path: Path) -> None:
+    code, output, calls = make_up(tmp_path, "28.0.0", ISOLATED_NETWORK)
+    assert code == 0, output
+    assert not any(call.startswith("compose down") for call in calls), calls

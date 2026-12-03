@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 LOG = logging.getLogger("app")
 # All interfaces of the container's own network namespace. The container sits only on
 # the internal lab network, and only the proxy publishes a port, on 127.0.0.1.
-BIND = ("0.0.0.0", 8000)
+BIND = ("0.0.0.0", 8000)  # nosec B104 -- container namespace only; lab network is internal
 
 
 class Handler(BaseHTTPRequestHandler):

@@ -13,6 +13,7 @@ import os
 import re
 import socket
 import subprocess
+import sys
 import threading
 import urllib.error
 import urllib.request
@@ -22,6 +23,7 @@ from typing import Any
 
 import pytest
 
+from scripts import check_docker
 from tests.conftest import (
     SERVICES,
     Lab,
@@ -159,6 +161,13 @@ def test_compose_network_layout(lab: Lab) -> None:
     assert attached == sorted(SERVICES)
     attached_edge = sorted(c["Name"].split("-")[-2] for c in edge["Containers"].values())
     assert attached_edge == ["proxy"]
+
+
+def test_post_start_network_check_passes(lab: Lab) -> None:
+    """The check `make up` runs after start agrees the running lab network is isolated."""
+    assert check_docker.network_problem(lab.network("lab")) is None
+    result = run([sys.executable, "scripts/check_docker.py", "network"], env=lab.env)
+    assert result.returncode == check_docker.EXIT_OK, result.stderr
 
 
 def test_app_cannot_reach_the_internet(lab: Lab) -> None:
