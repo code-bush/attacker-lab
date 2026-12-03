@@ -2,9 +2,8 @@
 
 import sqlite3
 
-# The invoice search's columns and tables.
-COLUMNS = "i.id, i.number, i.customer, i.amount_cents, i.status, i.issued_on, u.username AS owner"
-TABLES = "invoices i JOIN users u ON u.id = i.owner_id"
+# Escapes LIKE's wildcards in a search term (the ESCAPE clause names it).
+LIKE_ESCAPE = "\\"
 
 
 def get_invoice(db: sqlite3.Connection, invoice_id: int) -> sqlite3.Row | None:
@@ -18,13 +17,28 @@ def get_invoice(db: sqlite3.Connection, invoice_id: int) -> sqlite3.Row | None:
     ).fetchone()
 
 
+def contains_pattern(term: str) -> str:
+    """A LIKE pattern for values that contain ``term`` as typed: its ``%`` and ``_`` match
+    only themselves, not any characters."""
+    escaped = (
+        term.replace(LIKE_ESCAPE, LIKE_ESCAPE * 2)
+        .replace("%", LIKE_ESCAPE + "%")
+        .replace("_", LIKE_ESCAPE + "_")
+    )
+    return "%" + escaped + "%"
+
+
 def search_invoices(db: sqlite3.Connection, user: sqlite3.Row, term: str) -> list[sqlite3.Row]:
     """The invoices whose customer or number contains ``term``, among those the user may
-    see: their own, or every invoice for an admin."""
-    # The user's ID and role, and the term, are formatted into the SQL text: a quote in the
-    # term ends the LIKE string, and whatever follows it is read as SQL.
-    owner = f"(i.owner_id = {user['id']} OR '{user['role']}' = 'admin')"
-    terms = f"(i.customer LIKE '%{term}%' OR i.number LIKE '%{term}%')"
-    # VULNERABLE (a05-sqli): the search term is pasted into the SQL text. Do not copy.
-    found = db.execute(f"SELECT {COLUMNS} FROM {TABLES} WHERE {owner} AND {terms} ORDER BY i.id")
-    return found.fetchall()
+    see: their own, or every invoice for an admin.
+
+    The SQL text is fixed. The user and the term travel separately as ``?`` parameters,
+    so the database never reads them as SQL."""
+    pattern = contains_pattern(term)
+    return db.execute(
+        "SELECT i.id, i.number, i.customer, i.amount_cents, i.status, i.issued_on,"
+        " u.username AS owner FROM invoices i JOIN users u ON u.id = i.owner_id"
+        " WHERE (i.owner_id = ? OR ? = 'admin')"
+        " AND (i.customer LIKE ? ESCAPE '\\' OR i.number LIKE ? ESCAPE '\\') ORDER BY i.id",
+        (user["id"], user["role"], pattern, pattern),
+    ).fetchall()
