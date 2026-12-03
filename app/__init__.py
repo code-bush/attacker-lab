@@ -14,7 +14,6 @@ plugins/ in that directory too, unless a test passes PLUGIN_DIR.
 - LAB_ADMIN_PASSWORD  the admin's seed password (default in app/seed.py)
 """
 
-import logging
 import os
 import traceback
 from collections.abc import Mapping
@@ -26,7 +25,7 @@ from flask.typing import ResponseReturnValue
 from werkzeug.exceptions import HTTPException
 from werkzeug.wrappers import Response
 
-from app import db, mailbox, security, seed, sessions
+from app import db, logs, mailbox, security, seed, sessions
 from app.settings import setting, setting_str
 from app.views import bp
 
@@ -45,22 +44,8 @@ def _port_from_env() -> int:
     return int(text)
 
 
-def _console_handler() -> logging.Handler:
-    """The container's log: stderr, which `make logs` and `docker compose logs` show."""
-    console = logging.StreamHandler()
-    # One line for every sign-in, refusal and admin page view drowned out the startup and
-    # error lines, so the security log is kept off the console.
-    # VULNERABLE (a09-logging): drops every lab.security event; nothing records them. Do not copy.
-    console.addFilter(lambda record: not record.name.startswith(security.SECURITY_LOG.name))
-    return console
-
-
 def create_app(config: Mapping[str, object] | None = None) -> Flask:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(name)s %(message)s",
-        handlers=[_console_handler()],
-    )
+    logs.configure_logging()
     app = Flask(__name__)
     app.config.from_mapping(
         MAX_CONTENT_LENGTH=64 * 1024,
