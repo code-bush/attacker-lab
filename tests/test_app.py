@@ -18,7 +18,7 @@ from flask import Flask
 from flask.testing import FlaskClient
 from werkzeug.test import TestResponse
 
-from app import BANNER, create_app, seed, sessions
+from app import BANNER, create_app, mailbox, seed, sessions
 from app.passwords import hash_password, verify_password
 from app.settings import setting_str
 from app.views import LOGIN_FAILED, MAX_FAILED_LOGINS, RESET_SENT
@@ -253,14 +253,20 @@ def test_comments_are_stored_and_shown(app: Flask) -> None:
     assert body in alice.get("/invoices/1").get_data(as_text=True)
 
 
+RESET_LINK = re.compile(r"http://127\.0\.0\.1:\d+(/reset/\S+)")
+
+
+def mail_for(app: Flask, email: str) -> list[str]:
+    """The bodies of the messages in the lab mailbox for this address, oldest first."""
+    rows = mailbox.messages(setting_str(app, "MAILBOX"))
+    return [row["body"] for row in rows if row["recipient"] == email]
+
+
 def reset_link(app: Flask, email: str) -> str:
-    with database(app) as conn:
-        row = conn.execute(
-            "SELECT body FROM outbox WHERE recipient = ? ORDER BY id DESC", (email,)
-        ).fetchone()
-    assert row is not None, f"no reset mail for {email}"
-    match = re.search(r"http://127\.0\.0\.1:\d+(/reset/\S+)", row["body"])
-    assert match, row["body"]
+    bodies = mail_for(app, email)
+    assert bodies, f"no reset mail for {email}"
+    match = RESET_LINK.search(bodies[-1])
+    assert match, bodies[-1]
     return match[1]
 
 
@@ -293,8 +299,32 @@ def test_reset_for_unknown_user_says_the_same(app: Flask, client: LabClient) -> 
     token = client.csrf("/reset")
     client.post("/reset", data={"username": "nobody", "csrf_token": token})
     assert RESET_SENT in client.get("/reset").get_data(as_text=True)
+    assert mailbox.messages(setting_str(app, "MAILBOX")) == []
+
+
+def test_reset_mail_goes_to_the_mailbox_not_the_database(app: Flask, client: LabClient) -> None:
+    client.post("/reset", data={"username": "bob", "csrf_token": client.csrf("/reset")})
+    path = reset_link(app, "bob@brightledger.example")
+    lab_db = Path(setting_str(app, "DATABASE"))
+    assert Path(setting_str(app, "MAILBOX")) == lab_db.with_name("mailbox.db")
+    # A leaked lab.db (make steal-db) holds no mailbox and no live reset link.
     with database(app) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM outbox").fetchone()[0] == 0
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+        dump = "\n".join(conn.iterdump())
+    assert not tables & {"outbox", "messages"}
+    assert path.rsplit("/", 1)[1] not in dump
+
+
+def test_mailbox_prints_every_message(app: Flask, capsys: pytest.CaptureFixture[str]) -> None:
+    path = setting_str(app, "MAILBOX")
+    assert mailbox.main(["mailbox", path]) == 0
+    assert capsys.readouterr().out == "The mailbox is empty.\n"
+    mailbox.send(path, "bob@brightledger.example", "Hello", "Open http://127.0.0.1:8088/x")
+    assert mailbox.main(["mailbox", path]) == 0
+    out = capsys.readouterr().out
+    assert "To: bob@brightledger.example\nSubject: Hello\n" in out
+    assert "Open http://127.0.0.1:8088/x" in out
+    assert mailbox.main(["mailbox"]) == mailbox.EXIT_USAGE
 
 
 def test_security_headers(client: LabClient) -> None:
@@ -345,13 +375,14 @@ def test_password_hashes_verify() -> None:
 def test_database_is_created_once(app: Flask) -> None:
     with database(app) as conn:
         conn.execute(
-            "INSERT INTO outbox (recipient, subject, body, created_at) VALUES"
-            " ('x@example.test', 's', 'b', 0)"
+            "INSERT INTO comments (invoice_id, author_id, body, created_at) VALUES (1, 1, 'b', 0)"
         )
+    mailbox.send(setting_str(app, "MAILBOX"), "x@example.test", "s", "b")
     again = create_app({"DATABASE": setting_str(app, "DATABASE"), "LAB_PORT": PORT})
     with database(again) as conn:
         assert conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == len(seed.USERS)
-        assert conn.execute("SELECT COUNT(*) FROM outbox").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM comments").fetchone()[0] == len(seed.COMMENTS) + 1
+    assert len(mailbox.messages(setting_str(again, "MAILBOX"))) == 1
 
 
 def session_cookie(client: LabClient) -> str | None:
@@ -587,6 +618,24 @@ def test_reset_restores_seed_data(lab: Lab) -> None:
         page = client.get("/invoices/1").text
         assert marker not in page
         assert seed.COMMENTS[0][2] in page
+
+
+@pytest.mark.docker
+def test_make_mail_shows_reset_links_that_a_stolen_database_lacks(lab: Lab) -> None:
+    with httpx.Client(base_url=f"http://127.0.0.1:{lab.port}", timeout=10) as client:
+        match = CSRF.search(client.get("/reset").text)
+        assert match
+        data = {"username": "alice", "csrf_token": match[1]}
+        assert client.post("/reset", data=data).status_code == HTTPStatus.FOUND
+    mail = run(["make", "--no-print-directory", "mail"], env=lab.env)
+    assert mail.returncode == 0, f"make mail failed:\n{mail.stdout}\n{mail.stderr}"
+    assert "To: alice@brightledger.example" in mail.stdout
+    links = RESET_LINK.findall(mail.stdout)
+    assert links, mail.stdout
+    steal = run(["make", "--no-print-directory", "steal-db"], env=lab.env)
+    assert steal.returncode == 0, f"make steal-db failed:\n{steal.stdout}\n{steal.stderr}"
+    stolen = STOLEN_DB.read_bytes()
+    assert all(link.rsplit("/", 1)[1].encode() not in stolen for link in links)
 
 
 BOB_ID = 1 + [name for name, _, _ in seed.USERS].index("bob")

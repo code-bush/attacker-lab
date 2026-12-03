@@ -7,25 +7,30 @@ environment unless a test passes them in ``config``:
 
 - LAB_PORT            the port the lab is published on, 127.0.0.1:<port> (default 8088)
 - LAB_DATABASE        the SQLite file (default /data/lab.db, a named volume)
+
+The reader's mailbox (app/mailbox.py) is mailbox.db in the same directory as the database,
+unless a test passes MAILBOX.
 - LAB_ADMIN_PASSWORD  the admin's seed password (default in app/seed.py)
 """
 
 import logging
 import os
 from collections.abc import Mapping
+from pathlib import Path
 
 from flask import Flask, render_template
 from flask.typing import ResponseReturnValue
 from werkzeug.exceptions import HTTPException
 from werkzeug.wrappers import Response
 
-from app import db, security, seed, sessions
+from app import db, mailbox, security, seed, sessions
 from app.settings import setting, setting_str
 from app.views import bp
 
 BANNER = "Deliberately vulnerable training lab. Never expose to a network."
 DEFAULT_PORT = 8088
 DEFAULT_DATABASE = "/data/lab.db"
+MAILBOX_FILE = "mailbox.db"
 MAX_PORT = 65535
 
 
@@ -46,6 +51,8 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
     )
     if config is not None:
         app.config.from_mapping(config)
+    if "MAILBOX" not in app.config:
+        app.config["MAILBOX"] = str(Path(setting_str(app, "DATABASE")).with_name(MAILBOX_FILE))
     if "LAB_PORT" not in app.config:
         app.config["LAB_PORT"] = _port_from_env()
     port = setting(app, "LAB_PORT")
@@ -55,6 +62,7 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
     app.config["ORIGIN"] = f"http://127.0.0.1:{port}"
 
     db.init_db(setting_str(app, "DATABASE"), setting_str(app, "ADMIN_PASSWORD"))
+    mailbox.init_mailbox(setting_str(app, "MAILBOX"))
 
     # Server-side sessions (app/sessions.py); Flask's signed-cookie sessions are not used.
     # Flask opens the session before any hook below runs; for a refused Host it opens an

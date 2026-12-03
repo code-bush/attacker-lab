@@ -37,15 +37,6 @@ CREATE TABLE password_resets (
     used_at    REAL
 );
 
--- The lab sends no email. Messages the app would send (password reset links) land here.
-CREATE TABLE outbox (
-    id         INTEGER PRIMARY KEY,
-    recipient  TEXT NOT NULL,
-    subject    TEXT NOT NULL,
-    body       TEXT NOT NULL,
-    created_at REAL NOT NULL
-);
-
 -- Server-side sessions. The cookie carries an opaque ID; only its SHA-256 is kept here.
 CREATE TABLE sessions (
     id_hash    TEXT PRIMARY KEY,

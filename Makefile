@@ -11,7 +11,7 @@ export LAB_PORT
 # and it must be the same project that gets started.
 PYTHON ?= python3
 
-.PHONY: up down reset logs steal-db
+.PHONY: up down reset logs steal-db mail
 
 # 1. Docker Engine 28.0.0+ (the lab network's host isolation needs it).
 # 2. The port is free. Skipped while this project's proxy is already running, so a second
@@ -36,9 +36,10 @@ up:
 down:
 	docker compose down
 
-# Removes the lab's containers and volumes, then starts again from a clean state. A copy
-# taken with `make steal-db` belongs to the database that is thrown away, so it goes too:
-# take a new one with `make steal-db`.
+# Removes the lab's containers and volumes, then starts again from a clean state: the
+# database and the mailbox (mailbox.db, on the same volume) both start empty of anything
+# but the seed. A copy taken with `make steal-db` belongs to the database that is thrown
+# away, so it goes too: take a new one with `make steal-db`.
 reset:
 	rm -rf stolen
 	docker compose down --volumes --remove-orphans
@@ -48,7 +49,8 @@ logs:
 	docker compose logs --follow
 
 # For the a04-password-hashing exercise: "a copy of the database leaked". Copies the
-# database file out of the running app container to stolen/lab.db on this machine.
+# database file out of the running app container to stolen/lab.db on this machine. Only
+# lab.db: the mailbox stands for the users' inboxes, which did not leak with it.
 # `docker compose cp` reads from the container and writes nothing into it; the lab's
 # containers, network and published port are left as they are.
 steal-db:
@@ -58,3 +60,13 @@ steal-db:
 		exit 1; \
 	}
 	@echo "Copied the lab's database to stolen/lab.db"
+
+# The lab sends no email. Prints the mailbox, where password reset links land: the app
+# container opens /data/mailbox.db read-only and prints every message. Like steal-db, it
+# only reads from the running container.
+mail: export MAIL_SCRIPT = import sys; from app import mailbox; sys.exit(mailbox.main(sys.argv))
+mail:
+	@docker compose exec -T app python -c "$$MAIL_SCRIPT" /data/mailbox.db || { \
+		echo "Could not read the mailbox. Is the lab running? Start it with \`make up\`." >&2; \
+		exit 1; \
+	}

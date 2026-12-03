@@ -43,11 +43,13 @@ make down     # stop it; the data stays
 make reset    # throw away all lab state, then start again from the seed data
 make logs     # follow the containers' logs
 make steal-db # copy the lab's database to stolen/lab.db (for a04-password-hashing)
+make mail     # print the lab mailbox, where password reset links land
 ```
 
 `make steal-db` plays "a copy of the database leaked". It reads the database file out of
 the running app container and writes it to `stolen/` in your checkout, which git ignores.
-It changes nothing in the lab. `make reset` deletes `stolen/` along with the lab's data, so
+It changes nothing in the lab. The copy holds the app's data only: the mailbox is a
+separate file (below) and does not leak with it. `make reset` deletes `stolen/` along with the lab's data, so
 take a new copy after every reset.
 
 `make up` checks the engine version, creates the containers without starting them, and
@@ -102,7 +104,10 @@ These passwords are published here and are good for nothing but this lab. To giv
 admin another password, set it before the first start or a reset:
 `LAB_ADMIN_PASSWORD=... make reset`. The exploit scripts read the same variable.
 
-The lab sends no email. A password reset link goes to the app's `outbox` table instead.
+The lab sends no email. Messages the app would send, such as password reset links, land in
+a mailbox that stands for the users' inboxes: a file of its own, `mailbox.db`, next to the
+app's database on the lab's volume. `make mail` prints it, read-only, from the running
+app container. `make reset` empties it along with everything else.
 
 ## Exercises
 

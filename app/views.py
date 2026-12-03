@@ -23,7 +23,7 @@ from flask import (
 from flask.typing import ResponseReturnValue
 from werkzeug.wrappers import Response as BaseResponse
 
-from app import sessions
+from app import mailbox, sessions
 from app.db import get_db
 from app.invoices import get_invoice, search_invoices
 from app.passwords import DUMMY_HASH, hash_password, verify_password
@@ -49,6 +49,7 @@ IMPORT_TIMEOUT_SECONDS = 5
 IMPORT_FAILED = "Could not import an invoice from that URL."
 LOGIN_FAILED = "Wrong username or password, or the account is locked for a while."
 RESET_SENT = "If that account exists, a reset link is on its way."
+RESET_SUBJECT = "Reset your Brightledger password"
 
 
 @bp.get("/healthz")
@@ -232,10 +233,10 @@ def reset_request() -> ResponseReturnValue:
                 "INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, ?)",
                 (user["id"], token_hash(token), now + RESET_TOKEN_SECONDS),
             )
-            db.execute(
-                "INSERT INTO outbox (recipient, subject, body, created_at) VALUES (?, ?, ?, ?)",
-                (user["email"], "Reset your Brightledger password", f"Open {link}", now),
-            )
+        # The link goes to the user's mailbox, a separate file (app/mailbox.py), not lab.db.
+        mailbox.send(
+            setting_str(current_app, "MAILBOX"), user["email"], RESET_SUBJECT, f"Open {link}"
+        )
         SECURITY_LOG.info("event=reset_requested user_id=%d", user["id"])
     flash(RESET_SENT)
     return redirect(url_for("lab.reset_request"))
