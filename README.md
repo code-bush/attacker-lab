@@ -172,48 +172,7 @@ for `a04-password-hashing`, run `make steal-db` again before the exploit.
 
 ## For contributors
 
-The planted flaws are deliberate, and the repository follows the rules the exercises
-teach for everything else.
-
-```console
-uv sync --locked
-uv run ruff format --check . && uv run ruff check . && uv run pyright
-uv run pytest -m "not docker"   # no Docker needed
-uv run pytest                   # also starts the lab with make up and runs the exploits
-```
-
-- Every planted flaw carries a `VULNERABLE (<id>)` comment on the line before it.
-- `bandit` and `semgrep` reports are checked against `security/expected/<id>.json`, one
-  file per exercise, by `scripts/check_findings.py`. Each entry names a rule and a file,
-  with no line number; the file name gives the exercise. An exercise that no scanner
-  reports has no file, and its fix deletes its file. A reported finding counts only if the
-  line before it has its `VULNERABLE (<id>)` marker; any other finding, or a planted one
-  the scanner stops reporting, fails CI.
-  Why the semgrep rules are fetched rather than kept here:
-  [security/semgrep-rules/README.md](security/semgrep-rules/README.md).
-- Dependencies are pinned in `uv.lock`, actions by commit SHA and images by digest. New
-  releases wait 14 days before they are adopted.
-- `pip-audit` checks the app's dependencies and `gitleaks` the whole history in CI.
-
-### Publishing the lab
-
-`main` is the vulnerable lab, each fix is a signed tag `fix-<id>` (one commit whose parent
-is on `main`'s first-parent history), and the branch `fixed` has every fix applied. Every
-commit and tag is signed with the key in `security/signing-key.asc`, and CI checks each
-signature against it (`.github/scripts/verify-signatures.sh`).
-
-Push in this order:
-
-```console
-git push origin main
-git push origin fixed
-git push origin 'refs/tags/fix-*:refs/tags/fix-*'   # all the tags, in one push
-```
-
-GitHub starts no workflow run for a push of more than three tags at once, so the tags are
-checked by the `main` run: its signature and fix-tag checks, and the lab test that builds
-each tag, need the tags and fail without them. Re-run that run (Actions, "Re-run all
-jobs") once the tags are pushed. A tag re-pushed on its own later starts its own run.
+Conventions, the local gate, fix tags and publishing are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 

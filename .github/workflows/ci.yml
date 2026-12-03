@@ -8,8 +8,8 @@ on:
     branches: [main, fixed]
     # GitHub creates no push event for tags when more than three are pushed at once, so
     # this fires only for a few tags re-pushed on their own. The run that checks all the
-    # tags is a push of main (the fix-tags job below): push main, then fixed, then all the
-    # tags, then re-run main's run (README, "Publishing the lab").
+    # tags is a push of main (the fix-tags job below), so the tags are pushed first or in
+    # the same atomic push as main and fixed (CONTRIBUTING.md, "Publishing the lab").
     tags: ["fix-*"]
   pull_request:
 
