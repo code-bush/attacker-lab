@@ -6,6 +6,10 @@ on:
   push:
     # main is the vulnerable lab, each tag fix-<id> one fix on it, and fixed every fix.
     branches: [main, fixed]
+    # GitHub creates no push event for tags when more than three are pushed at once, so
+    # this fires only for a few tags re-pushed on their own. The run that checks all the
+    # tags is a push of main (the fix-tags job below): push main, then fixed, then all the
+    # tags, then re-run main's run (README, "Publishing the lab").
     tags: ["fix-*"]
   pull_request:
 
@@ -124,24 +128,29 @@ jobs:
         run: shellcheck .github/scripts/verify-signatures.sh
       # Every commit on this ref, every fix-* tag and the commit it tags: a good signature
       # by the pinned key, checked by gpg (git verify-commit, git tag -v).
+      # On main and on a tag push the tags must be there: no tag found fails the step.
       - name: Signatures
-        run: .github/scripts/verify-signatures.sh security/signing-key.asc "$SIGNER_FINGERPRINT" HEAD
+        env:
+          TAGS_EXPECTED: >-
+            ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/fix-') }}
+        run: |
+          if [ "$TAGS_EXPECTED" = true ]; then
+            .github/scripts/verify-signatures.sh --require-tags security/signing-key.asc \
+              "$SIGNER_FINGERPRINT" HEAD
+          else
+            .github/scripts/verify-signatures.sh security/signing-key.asc \
+              "$SIGNER_FINGERPRINT" HEAD
+          fi
       # The checks below read git's objects; they check that signatures are present, the
       # step above that they are good. The checkout has origin/main, not a local main.
-      - name: Fix tags (a tag push)
-        if: startsWith(github.ref, 'refs/tags/fix-')
+      # Every tag, on a push of main and of a tag: one signed commit whose parent is on
+      # main's first-parent history, within its paths. main may move on past the tags.
+      - name: Fix tags (a push of main or of a tag)
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/fix-')
         run: python3 scripts/check_fix_tags.py --tags --base origin/main
       - name: Fixed branch (a push of fixed)
         if: github.ref == 'refs/heads/fixed'
         run: python3 scripts/check_fix_tags.py --fixed --base origin/main
-      - name: Fix tags (a push of main, once the tags exist)
-        if: github.ref == 'refs/heads/main'
-        run: |
-          if [ -z "$(git tag --list 'fix-*')" ]; then
-            echo "No fix-* tags yet: nothing to check."
-          else
-            python3 scripts/check_fix_tags.py --tags --base origin/main
-          fi
 
   bandit:
     name: bandit (against the expected findings)

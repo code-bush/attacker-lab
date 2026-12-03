@@ -194,3 +194,23 @@ uv run pytest                   # also starts the lab with make up and runs the 
 - Dependencies are pinned in `uv.lock`, actions by commit SHA and images by digest. New
   releases wait 14 days before they are adopted.
 - `pip-audit` checks the app's dependencies and `gitleaks` the whole history in CI.
+
+### Publishing the lab
+
+`main` is the vulnerable lab, each fix is a signed tag `fix-<id>` (one commit whose parent
+is on `main`'s first-parent history), and the branch `fixed` has every fix applied. Every
+commit and tag is signed with the key in `security/signing-key.asc`, and CI checks each
+signature against it (`.github/scripts/verify-signatures.sh`).
+
+Push in this order:
+
+```console
+git push origin main
+git push origin fixed
+git push origin 'refs/tags/fix-*:refs/tags/fix-*'   # all the tags, in one push
+```
+
+GitHub starts no workflow run for a push of more than three tags at once, so the tags are
+checked by the `main` run: its signature and fix-tag checks, and the lab test that builds
+each tag, need the tags and fail without them. Re-run that run (Actions, "Re-run all
+jobs") once the tags are pushed. A tag re-pushed on its own later starts its own run.
