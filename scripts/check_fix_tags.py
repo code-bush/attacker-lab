@@ -4,14 +4,17 @@
     python3 scripts/check_fix_tags.py --tags [--base main] [--repo .]
     python3 scripts/check_fix_tags.py --fixed [--base main] [--repo .]
 
---branches: for every branch fix/<id>, and --tags: for every [<id>] in
-security/exercises.toml, whose annotated tag fix-<id> must exist, it asserts that:
-- the fix is one commit, whose only parent is the base's head (one commit, so
-  `git diff <base> fix-<id>` is that one fix and nothing else);
-- the commit carries a signature, and with --tags so does the tag object;
+--branches: for every branch fix/<id>, it asserts that:
+- the fix is one commit, whose only parent is the base's head;
+- the commit carries a signature;
 - every path the commit changes is listed under [<id>] in security/exercises.toml, read
   from the base's head, so a fix cannot widen its own entry.
-With --tags, a fix-* tag for an ID with no entry fails too.
+
+--tags: for every [<id>] in security/exercises.toml on the base (main), the annotated
+tag fix-<id> must exist, be signed (the tag object and its commit), and be one commit
+whose only parent is on main's first-parent history; `git diff fix-<id>^ fix-<id>` must
+lie within that ID's paths, read from that parent. The parent need not be main's tip, so
+new commits on main do not invalidate the tags. A fix-* tag for an ID with no entry fails.
 
 --fixed: the branch `fixed`, every fix applied to the vulnerable lab, descends from the
 base, and security/expected/ on it holds no <id>.json file, since nothing is planted there.
@@ -473,12 +476,26 @@ def check_branches(repo: Repo, base_rev: str) -> int:
     return EXIT_FAILED if failed else EXIT_OK
 
 
+def first_parents(repo: Repo, head: str) -> set[str]:
+    """head and every commit on its first-parent history: main's own line, not the side
+    branches merged into it."""
+    line: set[str] = set()
+    sha: str | None = head
+    while sha is not None and sha not in line:
+        line.add(sha)
+        parents = repo.commit(sha).parents
+        sha = parents[0] if parents else None
+    return line
+
+
 def tag_problems(
-    repo: Repo, base: str, name: str, sha: str | None, paths: dict[str, frozenset[str]]
+    repo: Repo, main_line: set[str], name: str, sha: str | None, exercises: set[str]
 ) -> list[str]:
-    """Why the tag fix-<id> at sha breaks the rules; empty when it keeps them."""
+    """Why the tag fix-<id> at sha breaks the rules; empty when it keeps them. The tag's
+    commit is checked against its own parent, which must be on main's first-parent history:
+    a fix stays valid while main moves on."""
     exercise = name.removeprefix("fix-")
-    if exercise not in paths:
+    if exercise not in exercises:
         return [f"{exercise!r} has no entry in {EXERCISES}"]
     if sha is None:
         return ["no such tag"]
@@ -492,31 +509,42 @@ def tag_problems(
         problems.append("the tag is not signed")
     if tag.target_type != "commit":
         return [*problems, f"tags a {tag.target_type}, not a commit"]
-    return problems + check_fix(repo, base, exercise, tag.target, paths)
+    parents = repo.commit(tag.target).parents
+    if len(parents) != 1:
+        shown = ", ".join(p[:7] for p in parents) or "none"
+        return [*problems, f"is not one commit (its parents: {shown})"]
+    parent = parents[0]
+    if parent not in main_line:
+        problems.append(f"its parent {parent[:7]} is not on main's first-parent history")
+    # The paths are read from the parent, so a fix cannot widen its own entry.
+    return problems + check_fix(repo, parent, exercise, tag.target, exercise_paths(repo, parent))
 
 
 def check_tags(repo: Repo, base_rev: str) -> int:
-    """Every exercise's annotated, signed tag fix-<id>, on one signed commit on the base."""
+    """Every exercise's annotated, signed tag fix-<id>: one signed commit on a commit of
+    the base's first-parent history, changing only that exercise's paths."""
     base = repo.resolve(base_rev)
-    paths = exercise_paths(repo, base)
+    exercises = set(exercise_paths(repo, base))
+    main_line = first_parents(repo, base)
     tags = {r: v for r, v in repo.refs("refs/tags/").items() if r.startswith(FIX_TAG_PREFIX)}
-    names = [f"fix-{exercise}" for exercise in paths]
+    names = [f"fix-{exercise}" for exercise in exercise_paths(repo, base)]
     names += [
         ref.removeprefix("refs/tags/")
         for ref in tags
-        if ref.removeprefix(FIX_TAG_PREFIX) not in paths
+        if ref.removeprefix(FIX_TAG_PREFIX) not in exercises
     ]
     failed = 0
     for name in names:
         sha = tags.get(f"refs/tags/{name}")
-        problems = tag_problems(repo, base, name, sha, paths)
+        problems = tag_problems(repo, main_line, name, sha, exercises)
         if problems:
             failed += 1
             LOG.error("FAIL %s: %s", name, "; ".join(problems))
         else:
-            LOG.info("ok   %s: signed tag, one signed commit on %s, in its paths", name, base[:7])
+            parent = repo.commit(repo.peel(cast("str", sha))).parents[0]
+            LOG.info("ok   %s: signed tag, one signed commit on %s, in its paths", name, parent[:7])
     passed = len(names) - failed
-    LOG.info("%d of %d fix tags pass (base %s, %s)", passed, len(names), base_rev, base[:7])
+    LOG.info("%d of %d fix tags pass (main %s, %s)", passed, len(names), base_rev, base[:7])
     return EXIT_FAILED if failed else EXIT_OK
 
 

@@ -342,12 +342,19 @@ def test_fix_tag_touches_only_its_paths(tagged: Path, caplog: pytest.LogCaptureF
     assert check_mode(tagged, "--tags") == EXIT_OK
     assert "ok   fix-a01-idor" in caplog.text
     assert "ok   fix-a05-sqli" in caplog.text
-    assert "2 of 2 fix tags pass (base main" in caplog.text
+    assert "2 of 2 fix tags pass (main main" in caplog.text
     caplog.clear()
+    # main moves on: the tags still sit on a commit of its first-parent history.
+    commit(tagged, "main moves on", {"README.md": "lab two\n"}, signed=True)
+    git(tagged, "branch", "--force", "main", "HEAD")
+    assert check_mode(tagged, "--tags") == EXIT_OK
+    caplog.clear()
+    # A fix cut on the new main is checked against its own parent, the new main.
     wider = branch(tagged, "wider", {"tests/test_app.py": "x = 2\n", "app/views.py": "V = 2\n"})
     tag(tagged, "fix-a01-idor", wider)
     assert check_mode(tagged, "--tags") == EXIT_FAILED
     assert "FAIL fix-a01-idor: changes paths not listed for a01-idor: app/views.py" in caplog.text
+    assert "README.md" not in caplog.text  # main's own change is not counted as the fix's
     assert "ok   fix-a05-sqli" in caplog.text
 
 
@@ -400,12 +407,64 @@ def test_a_fix_tag_on_an_unsigned_commit_fails(
     assert "FAIL fix-a01-idor: the commit is not signed" in caplog.text
 
 
-def test_a_fix_tag_not_on_main_fails(tagged: Path, caplog: pytest.LogCaptureFixture) -> None:
-    commit(tagged, "main moves on", {"README.md": "lab two\n"}, signed=True)
-    git(tagged, "branch", "--force", "main", "HEAD")
+def test_a_fix_tag_off_mains_first_parent_history_fails(
+    tagged: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    side = branch(tagged, "side", {"README.md": "side\n"})
+    git(tagged, "checkout", "--quiet", "-b", "on-side", side)
+    fix = commit(tagged, "fix on side", {"tests/test_app.py": "x = 3\n"}, signed=True)
+    git(tagged, "checkout", "--quiet", "feat/lab-build")
+    tag(tagged, "fix-a01-idor", fix)
     assert check_mode(tagged, "--tags") == EXIT_FAILED
-    assert "FAIL fix-a01-idor: is not one commit on" in caplog.text
-    assert "FAIL fix-a05-sqli: is not one commit on" in caplog.text
+    assert "FAIL fix-a01-idor: its parent" in caplog.text
+    assert "is not on main's first-parent history" in caplog.text
+
+
+def test_a_fix_tag_on_a_merged_side_commit_fails(
+    tagged: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A commit merged into main as a second parent is not on its first-parent line."""
+    side = branch(tagged, "side", {"README.md": "side\n"}, start="main~1")
+    git(tagged, "checkout", "--quiet", "main")
+    git(tagged, "merge", "--quiet", "--no-ff", "--no-edit", side)
+    git(tagged, "checkout", "--quiet", "feat/lab-build")
+    git(tagged, "checkout", "--quiet", "-b", "on-side", side)
+    fix = commit(tagged, "fix on side", {"tests/test_app.py": "x = 3\n"}, signed=True)
+    git(tagged, "checkout", "--quiet", "feat/lab-build")
+    tag(tagged, "fix-a01-idor", fix)
+    assert check_mode(tagged, "--tags") == EXIT_FAILED
+    assert "is not on main's first-parent history" in caplog.text
+
+
+def test_a_fix_tag_of_two_commits_or_a_merge_fails(
+    tagged: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    git(tagged, "checkout", "--quiet", "fix/a01-idor")
+    second = commit(tagged, "second", {"tests/test_app.py": "x = 4\n"}, signed=True)
+    git(tagged, "checkout", "--quiet", "feat/lab-build")
+    tag(tagged, "fix-a01-idor", second)
+    assert check_mode(tagged, "--tags") == EXIT_FAILED
+    assert "is not on main's first-parent history" in caplog.text
+    caplog.clear()
+    side = branch(tagged, "side", {"README.md": "side\n"})
+    git(tagged, "checkout", "--quiet", "-b", "merged", "main")
+    git(tagged, "merge", "--quiet", "--no-ff", "--no-edit", side)
+    git(tagged, "checkout", "--quiet", "feat/lab-build")
+    tag(tagged, "fix-a01-idor", git(tagged, "rev-parse", "merged"))
+    assert check_mode(tagged, "--tags") == EXIT_FAILED
+    assert "FAIL fix-a01-idor: is not one commit (its parents:" in caplog.text
+
+
+def test_a_fix_tag_cannot_widen_its_own_entry(
+    tagged: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    widened = EXERCISES.replace('"tests/test_app.py"]', '"tests/test_app.py", "app/views.py"]')
+    fix = branch(
+        tagged, "widen", {"security/exercises.toml": widened, "app/views.py": "VIEWS = 2\n"}
+    )
+    tag(tagged, "fix-a01-idor", fix)
+    assert check_mode(tagged, "--tags") == EXIT_FAILED
+    assert "app/views.py, security/exercises.toml" in caplog.text
 
 
 def test_a_fix_tag_for_no_exercise_fails(tagged: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -422,7 +481,7 @@ def test_tags_are_checked_against_a_remote_tracking_base(
     git(tagged, "update-ref", "refs/remotes/origin/main", "main")
     git(tagged, "branch", "--quiet", "-D", "main")
     assert check_mode(tagged, "--tags", "--base", "origin/main") == EXIT_OK
-    assert "2 of 2 fix tags pass (base origin/main" in caplog.text
+    assert "2 of 2 fix tags pass (main origin/main" in caplog.text
 
 
 # --fixed: every fix applied on a branch `fixed` that descends from main.
