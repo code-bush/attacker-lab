@@ -12,7 +12,8 @@ planting or fixing one exercise touches only its own file:
 
 The exercise ID is the file name. Each finding names the rule (a semgrep rule ID, or a
 bandit test ID such as B324) and the file; no line numbers, so code may move. An exercise
-whose flaw no scanner reports has no file, and a fix deletes its exercise's file.
+whose flaw no scanner reports has no file, and a fix deletes its exercise's file. With
+every fix applied there is no file left, and no directory: then no finding is expected.
 
 A reported finding counts only if the line just before it carries a planted-flaw marker,
 ``VULNERABLE (<id>)``. Its key is then (rule, path, id); without a marker it is
@@ -93,7 +94,13 @@ def findings_in(exercise: str, tool: str, data: object) -> list[Key]:
 
 
 def expected_keys(directory: Path, tool: str) -> list[Key]:
-    """Every exercise's expected findings for the tool, from <directory>/<id>.json."""
+    """Every exercise's expected findings for the tool, from <directory>/<id>.json.
+
+    No directory at all means no expected findings: git keeps no empty directory, so once
+    every fix has deleted its file (the `fixed` branch), the directory is gone."""
+    if not directory.exists():
+        LOG.info("%s does not exist: no findings are expected", directory)
+        return []
     if not directory.is_dir():
         raise InputError(f"{directory} is not a directory")
     keys: list[Key] = []

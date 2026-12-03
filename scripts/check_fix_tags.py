@@ -1,19 +1,28 @@
 """Check that each fix is one signed commit on the lab's head, inside its exercise's paths.
 
     python3 scripts/check_fix_tags.py --branches [--base feat/lab-build] [--repo .]
+    python3 scripts/check_fix_tags.py --tags [--base main] [--repo .]
+    python3 scripts/check_fix_tags.py --fixed [--base main] [--repo .]
 
-For every branch fix/<id> it asserts that:
-- the branch is one commit, whose only parent is the base's head (one commit, so
-  `git diff <base> fix/<id>` is that one fix and nothing else);
-- the commit carries a signature;
+--branches: for every branch fix/<id>, and --tags: for every [<id>] in
+security/exercises.toml, whose annotated tag fix-<id> must exist, it asserts that:
+- the fix is one commit, whose only parent is the base's head (one commit, so
+  `git diff <base> fix-<id>` is that one fix and nothing else);
+- the commit carries a signature, and with --tags so does the tag object;
 - every path the commit changes is listed under [<id>] in security/exercises.toml, read
   from the base's head, so a fix cannot widen its own entry.
+With --tags, a fix-* tag for an ID with no entry fails too.
 
-The script reads git's object store directly (loose objects and packs) and starts no
-process. It therefore checks that a signature is there, not that it is good: that is git's
-to say (`git verify-commit`, or `git log --format=%G?`).
+--fixed: the branch `fixed`, every fix applied to the vulnerable lab, descends from the
+base, and security/expected/ on it holds no <id>.json file, since nothing is planted there.
 
-Exit 0 when every fix branch passes, 1 when any fails or there is none, 2 on bad
+Signatures: this script only checks that one is PRESENT (a gpgsig header on a commit, a
+signature block on a tag). That is not verification: a forged block passes here. It reads
+git's object store directly (loose objects and packs) and starts no process, so it cannot
+run gpg. Verification is .github/scripts/verify-signatures.sh, which CI runs next to this
+script: `git verify-commit` and `git tag -v`, against the one pinned key.
+
+Exit 0 when every check passes, 1 when any fails or there is nothing to check, 2 on bad
 arguments or a repository it cannot read.
 """
 
@@ -35,6 +44,10 @@ EXIT_USAGE = 2
 EXERCISES = "security/exercises.toml"
 EXERCISE_ID = re.compile(r"a\d{2}(?:-[a-z0-9]+)+")
 FIX_BRANCH_PREFIX = "refs/heads/fix/"
+FIX_TAG_PREFIX = "refs/tags/fix-"
+FIXED_BRANCH = "fixed"
+EXPECTED_DIR = "security/expected"
+TAG_SIGNATURES = (b"-----BEGIN PGP SIGNATURE-----", b"-----BEGIN SSH SIGNATURE-----")
 SHA_HEX = re.compile(r"[0-9a-f]{40}")
 SHA_LEN = 20
 SIGNATURE_HEADERS = frozenset({b"gpgsig", b"gpgsig-sha256"})
@@ -158,6 +171,15 @@ class Commit:
     signed: bool
 
 
+@dataclass(frozen=True)
+class Tag:
+    sha: str
+    name: str
+    target: str
+    target_type: str
+    signed: bool
+
+
 type Entry = tuple[bytes, str]  # mode, object SHA
 
 
@@ -227,10 +249,11 @@ class Repo:
         return dict(sorted(found.items()))
 
     def resolve(self, rev: str) -> str:
-        """A commit SHA from a full SHA, a full ref name, or a branch or tag name."""
+        """A commit SHA from a full SHA, a full ref name, or a branch, tag or remote-tracking
+        branch name (origin/main)."""
         sha: str | None = rev
         if not SHA_HEX.fullmatch(rev):
-            names = (rev, f"refs/heads/{rev}", f"refs/tags/{rev}")
+            names = (rev, f"refs/heads/{rev}", f"refs/tags/{rev}", f"refs/remotes/{rev}")
             sha = next((s for s in map(self.ref, names) if s is not None), None)
         if sha is None:
             raise RepoError(f"{rev}: no such ref")
@@ -287,6 +310,40 @@ class Repo:
                 signed = True
         return Commit(sha, tree, parents, signed)
 
+    def tag(self, sha: str) -> Tag:
+        """An annotated tag object. Its signature, if any, follows the message."""
+        kind, body = self.read_object(sha)
+        if kind != "tag":
+            raise RepoError(f"{sha} is a {kind}, not an annotated tag")
+        head, _, message = body.partition(b"\n\n")
+        fields: dict[bytes, bytes] = {}
+        for line in head.split(b"\n"):
+            key, _, value = line.partition(b" ")
+            fields[key] = value
+        signed = any(
+            line.startswith(marker) for line in message.split(b"\n") for marker in TAG_SIGNATURES
+        )
+        return Tag(
+            sha,
+            fields.get(b"tag", b"").decode(),
+            fields.get(b"object", b"").decode(),
+            fields.get(b"type", b"").decode(),
+            signed,
+        )
+
+    def descends_from(self, sha: str, ancestor: str) -> bool:
+        """Whether ancestor is sha or one of its ancestors."""
+        seen: set[str] = set()
+        todo = [sha]
+        while todo:
+            current = todo.pop()
+            if current == ancestor:
+                return True
+            if current not in seen:
+                seen.add(current)
+                todo += self.commit(current).parents
+        return False
+
     def tree(self, sha: str) -> dict[str, Entry]:
         """A tree's entries by name."""
         kind, body = self.read_object(sha)
@@ -328,6 +385,16 @@ class Repo:
             if (a is not None and a_tree is None) or (b is not None and b_tree is None):
                 changed.add(f"{prefix}{name}")  # a file, or a file replaced by a directory
         return changed
+
+    def files_at(self, commit: str, directory: str) -> Iterator[str]:
+        """The names of the files directly in a directory of a commit; none if it is absent."""
+        tree = self.commit(commit).tree
+        for part in directory.split("/"):
+            entry = self.tree(tree).get(part)
+            if entry is None or entry[0] != TREE_MODE:
+                return
+            tree = entry[1]
+        yield from (name for name, (mode, _) in self.tree(tree).items() if mode != TREE_MODE)
 
     def file_at(self, commit: str, path: str) -> bytes:
         tree = self.commit(commit).tree
@@ -406,22 +473,114 @@ def check_branches(repo: Repo, base_rev: str) -> int:
     return EXIT_FAILED if failed else EXIT_OK
 
 
+def tag_problems(
+    repo: Repo, base: str, name: str, sha: str | None, paths: dict[str, frozenset[str]]
+) -> list[str]:
+    """Why the tag fix-<id> at sha breaks the rules; empty when it keeps them."""
+    exercise = name.removeprefix("fix-")
+    if exercise not in paths:
+        return [f"{exercise!r} has no entry in {EXERCISES}"]
+    if sha is None:
+        return ["no such tag"]
+    if repo.read_object(sha)[0] != "tag":
+        return ["is a lightweight tag, not an annotated (signed) one"]
+    tag = repo.tag(sha)
+    problems: list[str] = []
+    if tag.name != name:
+        problems.append(f"the tag object is named {tag.name!r}")
+    if not tag.signed:
+        problems.append("the tag is not signed")
+    if tag.target_type != "commit":
+        return [*problems, f"tags a {tag.target_type}, not a commit"]
+    return problems + check_fix(repo, base, exercise, tag.target, paths)
+
+
+def check_tags(repo: Repo, base_rev: str) -> int:
+    """Every exercise's annotated, signed tag fix-<id>, on one signed commit on the base."""
+    base = repo.resolve(base_rev)
+    paths = exercise_paths(repo, base)
+    tags = {r: v for r, v in repo.refs("refs/tags/").items() if r.startswith(FIX_TAG_PREFIX)}
+    names = [f"fix-{exercise}" for exercise in paths]
+    names += [
+        ref.removeprefix("refs/tags/")
+        for ref in tags
+        if ref.removeprefix(FIX_TAG_PREFIX) not in paths
+    ]
+    failed = 0
+    for name in names:
+        sha = tags.get(f"refs/tags/{name}")
+        problems = tag_problems(repo, base, name, sha, paths)
+        if problems:
+            failed += 1
+            LOG.error("FAIL %s: %s", name, "; ".join(problems))
+        else:
+            LOG.info("ok   %s: signed tag, one signed commit on %s, in its paths", name, base[:7])
+    passed = len(names) - failed
+    LOG.info("%d of %d fix tags pass (base %s, %s)", passed, len(names), base_rev, base[:7])
+    return EXIT_FAILED if failed else EXIT_OK
+
+
+def check_fixed(repo: Repo, base_rev: str, fixed_rev: str = FIXED_BRANCH) -> int:
+    """The branch with every fix applied: on the base, with no expected findings left."""
+    base = repo.resolve(base_rev)
+    fixed = repo.resolve(fixed_rev)
+    problems: list[str] = []
+    if not repo.descends_from(fixed, base):
+        problems.append(f"does not descend from {base_rev} ({base[:7]})")
+    expected = set(repo.files_at(fixed, EXPECTED_DIR))
+    left = sorted(
+        f"{EXPECTED_DIR}/{f}"
+        for f in expected
+        if f.endswith(".json") and EXERCISE_ID.fullmatch(f.removesuffix(".json"))
+    )
+    if left:
+        problems.append(f"still expects planted findings: {', '.join(left)}")
+    if problems:
+        LOG.error("FAIL %s %s: %s", fixed_rev, fixed[:7], "; ".join(problems))
+        return EXIT_FAILED
+    LOG.info(
+        "ok   %s %s: descends from %s (%s), no expected findings",
+        fixed_rev,
+        fixed[:7],
+        base_rev,
+        base[:7],
+    )
+    return EXIT_OK
+
+
+USAGE = (
+    "usage: python3 scripts/check_fix_tags.py {--branches|--tags|--fixed} [--base REF] [--repo DIR]"
+)
+
+
 def main(argv: list[str]) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
     parser = argparse.ArgumentParser(prog="check_fix_tags.py", exit_on_error=False)
     parser.add_argument("--branches", action="store_true", help="check every fix/<id> branch")
-    parser.add_argument("--base", default="feat/lab-build", help="the lab's head: a ref or SHA")
+    parser.add_argument("--tags", action="store_true", help="check every fix-<id> tag")
+    parser.add_argument("--fixed", action="store_true", help="check the fixed branch")
+    parser.add_argument(
+        "--base",
+        help="the vulnerable lab's head, a ref or SHA (default: feat/lab-build for"
+        " --branches, main otherwise)",
+    )
     parser.add_argument("--repo", type=Path, default=Path(), help="the repository's work tree")
     try:
         args, unknown = parser.parse_known_args(argv[1:])
     except argparse.ArgumentError as exc:
         LOG.error("%s", exc)
         return EXIT_USAGE
-    if unknown or not args.branches:
-        LOG.error("usage: python3 scripts/check_fix_tags.py --branches [--base REF] [--repo DIR]")
+    modes = [args.branches, args.tags, args.fixed]
+    if unknown or modes.count(True) != 1:
+        LOG.error("%s", USAGE)
         return EXIT_USAGE
     try:
-        return check_branches(Repo.open(args.repo), args.base)
+        repo = Repo.open(args.repo)
+        if args.branches:
+            return check_branches(repo, args.base or "feat/lab-build")
+        if args.tags:
+            return check_tags(repo, args.base or "main")
+        return check_fixed(repo, args.base or "main")
     except (RepoError, OSError, zlib.error, ValueError, IndexError) as exc:
         LOG.error("cannot read the repository: %s", exc)
         return EXIT_USAGE

@@ -300,9 +300,19 @@ def test_rejects_malformed_expected(root: Path, name: str, content: object) -> N
 def test_rejects_an_expected_path_that_is_not_a_directory(root: Path) -> None:
     report = root / "report.json"
     report.write_text(json.dumps(semgrep_report()))
-    for expected in (root / "missing", report):
-        argv = ["check_findings", "semgrep", str(report), str(expected)]
-        assert check_findings.main(argv, root=root) == USAGE
+    argv = ["check_findings", "semgrep", str(report), str(report)]
+    assert check_findings.main(argv, root=root) == USAGE
+
+
+def test_no_expected_directory_expects_no_findings(root: Path) -> None:
+    """With every fix applied, every expected file is deleted, and git keeps no empty
+    directory: then nothing is expected, and any finding fails."""
+    report = root / "report.json"
+    argv = ["check_findings", "semgrep", str(report), str(root / "missing")]
+    report.write_text(json.dumps(semgrep_report()))
+    assert check_findings.main(argv, root=root) == OK
+    report.write_text(json.dumps(semgrep_report((RULE, PATH, FLAW_LINE))))
+    assert check_findings.main(argv, root=root) == MISMATCH
 
 
 def test_rejects_bad_arguments_and_input(root: Path) -> None:

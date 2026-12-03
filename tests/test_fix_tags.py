@@ -3,6 +3,7 @@
 import logging
 import os
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -28,7 +29,14 @@ GIT_ENV = {
     "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z",
     "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z",
 }
-# The shape git gives a signed commit. The checker looks for the header, not at the key.
+# The shape git gives a signed commit, and a signed tag. The checker looks for the
+# signature, not at the key: .github/scripts/verify-signatures.sh verifies it.
+TAG_SIGNATURE = (
+    "-----BEGIN PGP SIGNATURE-----\n"
+    "\n"
+    "iQEzBAABCAAdFiEEtestsignaturenotreal\n"
+    "-----END PGP SIGNATURE-----\n"
+)
 SIGNATURE = (
     "gpgsig -----BEGIN PGP SIGNATURE-----\n"
     " \n"
@@ -143,6 +151,10 @@ def check(root: Path, *extra: str) -> int:
     return check_fix_tags.main(["check_fix_tags.py", "--branches", "--repo", str(root), *extra])
 
 
+def check_mode(root: Path, mode: str, *extra: str) -> int:
+    return check_fix_tags.main(["check_fix_tags.py", mode, "--repo", str(root), *extra])
+
+
 def test_a_good_fix_branch_passes(repo: Path, caplog: pytest.LogCaptureFixture) -> None:
     assert check(repo) == EXIT_OK
     assert "ok   fix/a05-sqli" in caplog.text
@@ -162,6 +174,7 @@ def test_a_fix_on_an_older_plant_fails(repo: Path, caplog: pytest.LogCaptureFixt
     branch(repo, "fix/a01-idor", {"tests/test_app.py": "x = 1\n"}, start="feat/lab-build~1")
     assert check(repo) == EXIT_FAILED
     assert "FAIL fix/a01-idor" in caplog.text
+    assert "is not one commit on" in caplog.text
     assert "1 of 2 fix branches pass" in caplog.text
 
 
@@ -297,3 +310,156 @@ def test_apply_delta_copies_and_inserts() -> None:
     assert check_fix_tags.apply_delta(base, delta) == b"2345xyz"
     with pytest.raises(check_fix_tags.RepoError):
         check_fix_tags.apply_delta(base[:-1], delta)
+
+
+# --tags: annotated, signed tags fix-<id>, one per exercise, each one commit on main.
+
+
+def tag(
+    root: Path, name: str, target: str, *, signed: bool = True, header: dict[str, str] | None = None
+) -> str:
+    """An annotated tag object for target, with a signature block or without. header
+    overrides the tag's type or tag (name) field."""
+    fields = {"type": "commit", "tag": name} | (header or {})
+    who = "Lab Test <lab@example.invalid> 1767225600 +0000"
+    raw = f"object {target}\ntype {fields['type']}\ntag {fields['tag']}\ntagger {who}\n\n{name}\n"
+    raw += TAG_SIGNATURE if signed else ""
+    sha = git(root, "hash-object", "-t", "tag", "-w", "--stdin", stdin=raw)
+    git(root, "update-ref", f"refs/tags/{name}", sha)
+    return sha
+
+
+@pytest.fixture
+def tagged(repo: Path) -> Path:
+    """The lab as `main`, and a good tag for each of its two exercises."""
+    git(repo, "branch", "main", "feat/lab-build")
+    tag(repo, "fix-a05-sqli", git(repo, "rev-parse", "fix/a05-sqli"))
+    tag(repo, "fix-a01-idor", branch(repo, "fix/a01-idor", {"tests/test_app.py": "x = 1\n"}))
+    return repo
+
+
+def test_fix_tag_touches_only_its_paths(tagged: Path, caplog: pytest.LogCaptureFixture) -> None:
+    assert check_mode(tagged, "--tags") == EXIT_OK
+    assert "ok   fix-a01-idor" in caplog.text
+    assert "ok   fix-a05-sqli" in caplog.text
+    assert "2 of 2 fix tags pass (base main" in caplog.text
+    caplog.clear()
+    wider = branch(tagged, "wider", {"tests/test_app.py": "x = 2\n", "app/views.py": "V = 2\n"})
+    tag(tagged, "fix-a01-idor", wider)
+    assert check_mode(tagged, "--tags") == EXIT_FAILED
+    assert "FAIL fix-a01-idor: changes paths not listed for a01-idor: app/views.py" in caplog.text
+    assert "ok   fix-a05-sqli" in caplog.text
+
+
+def _drop(root: Path, sha: str) -> None:
+    git(root, "update-ref", "-d", "refs/tags/fix-a01-idor")
+
+
+def _lightweight(root: Path, sha: str) -> None:
+    git(root, "update-ref", "refs/tags/fix-a01-idor", sha)
+
+
+def _unsigned(root: Path, sha: str) -> None:
+    tag(root, "fix-a01-idor", sha, signed=False)
+
+
+def _misnamed(root: Path, sha: str) -> None:
+    tag(root, "fix-a01-idor", sha, header={"tag": "fix-a05-sqli"})
+
+
+def _on_a_tree(root: Path, sha: str) -> None:
+    tag(root, "fix-a01-idor", git(root, "rev-parse", f"{sha}^{{tree}}"), header={"type": "tree"})
+
+
+@pytest.mark.parametrize(
+    ("make", "reason"),
+    [
+        (_drop, "no such tag"),
+        (_lightweight, "is a lightweight tag"),
+        (_unsigned, "the tag is not signed"),
+        (_misnamed, "the tag object is named 'fix-a05-sqli'"),
+        (_on_a_tree, "tags a tree, not a commit"),
+    ],
+    ids=["missing", "lightweight", "unsigned-tag", "misnamed", "not-a-commit"],
+)
+def test_a_bad_fix_tag_fails(
+    tagged: Path, caplog: pytest.LogCaptureFixture, make: Callable[[Path, str], None], reason: str
+) -> None:
+    make(tagged, git(tagged, "rev-parse", "fix/a01-idor"))
+    assert check_mode(tagged, "--tags") == EXIT_FAILED
+    assert f"FAIL fix-a01-idor: {reason}" in caplog.text
+    assert "1 of 2 fix tags pass" in caplog.text
+
+
+def test_a_fix_tag_on_an_unsigned_commit_fails(
+    tagged: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    unsigned = branch(tagged, "unsigned", {"tests/test_app.py": "x = 2\n"}, signed=False)
+    tag(tagged, "fix-a01-idor", unsigned)
+    assert check_mode(tagged, "--tags") == EXIT_FAILED
+    assert "FAIL fix-a01-idor: the commit is not signed" in caplog.text
+
+
+def test_a_fix_tag_not_on_main_fails(tagged: Path, caplog: pytest.LogCaptureFixture) -> None:
+    commit(tagged, "main moves on", {"README.md": "lab two\n"}, signed=True)
+    git(tagged, "branch", "--force", "main", "HEAD")
+    assert check_mode(tagged, "--tags") == EXIT_FAILED
+    assert "FAIL fix-a01-idor: is not one commit on" in caplog.text
+    assert "FAIL fix-a05-sqli: is not one commit on" in caplog.text
+
+
+def test_a_fix_tag_for_no_exercise_fails(tagged: Path, caplog: pytest.LogCaptureFixture) -> None:
+    tag(tagged, "fix-a99-unknown", git(tagged, "rev-parse", "fix/a01-idor"))
+    assert check_mode(tagged, "--tags") == EXIT_FAILED
+    assert "FAIL fix-a99-unknown: 'a99-unknown' has no entry" in caplog.text
+    assert "2 of 3 fix tags pass" in caplog.text
+
+
+def test_tags_are_checked_against_a_remote_tracking_base(
+    tagged: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """CI's checkout has origin/main, not a local main."""
+    git(tagged, "update-ref", "refs/remotes/origin/main", "main")
+    git(tagged, "branch", "--quiet", "-D", "main")
+    assert check_mode(tagged, "--tags", "--base", "origin/main") == EXIT_OK
+    assert "2 of 2 fix tags pass (base origin/main" in caplog.text
+
+
+# --fixed: every fix applied on a branch `fixed` that descends from main.
+
+
+def fixed_branch(root: Path, start: str = "main", *, expected_left: bool = False) -> None:
+    git(root, "checkout", "--quiet", "-b", "fixed", start)
+    files: dict[str, str | None] = {"app/invoices.py": invoices(5), "tests/test_app.py": "x\n"}
+    if not expected_left:
+        files["security/expected/a05-sqli.json"] = None
+    commit(root, "every fix", files, signed=True)
+    git(root, "checkout", "--quiet", "feat/lab-build")
+
+
+def test_fixed_descends_from_main_with_no_expected_findings(
+    tagged: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    fixed_branch(tagged)
+    assert check_mode(tagged, "--fixed") == EXIT_OK
+    assert "ok   fixed" in caplog.text
+
+
+def test_fixed_with_expected_findings_left_fails(
+    tagged: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    fixed_branch(tagged, expected_left=True)
+    assert check_mode(tagged, "--fixed") == EXIT_FAILED
+    assert "still expects planted findings: security/expected/a05-sqli.json" in caplog.text
+
+
+def test_fixed_not_on_main_fails(tagged: Path, caplog: pytest.LogCaptureFixture) -> None:
+    fixed_branch(tagged, start="main~1")
+    assert check_mode(tagged, "--fixed") == EXIT_FAILED
+    assert "does not descend from main" in caplog.text
+
+
+def test_exactly_one_mode(tagged: Path, caplog: pytest.LogCaptureFixture) -> None:
+    assert check_mode(tagged, "--tags", "--fixed") == EXIT_USAGE
+    assert check_mode(tagged, "--branches", "--tags") == EXIT_USAGE
+    assert "usage:" in caplog.text
