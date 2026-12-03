@@ -1,4 +1,5 @@
-"""Brightledger's pages: sign-in, invoices, comments, URL import, password reset and admin."""
+"""Brightledger's pages: sign-in, invoices and their search, comments, URL import, password
+reset and admin."""
 
 import hashlib
 import http.client
@@ -24,7 +25,7 @@ from werkzeug.wrappers import Response as BaseResponse
 
 from app import sessions
 from app.db import get_db
-from app.invoices import get_invoice
+from app.invoices import get_invoice, search_invoices
 from app.passwords import DUMMY_HASH, hash_password, verify_password
 from app.security import (
     SECURITY_LOG,
@@ -42,6 +43,7 @@ LOCKOUT_SECONDS = 15 * 60
 RESET_TOKEN_SECONDS = 15 * 60
 MIN_PASSWORD_LENGTH = 8
 MAX_COMMENT_LENGTH = 2000
+MAX_SEARCH_LENGTH = 200
 MAX_IMPORT_BYTES = 64 * 1024
 IMPORT_TIMEOUT_SECONDS = 5
 IMPORT_FAILED = "Could not import an invoice from that URL."
@@ -141,14 +143,18 @@ def visible_invoice(invoice_id: int) -> sqlite3.Row:
 def invoices() -> ResponseReturnValue:
     user = current_user()
     db = get_db()
-    # Admins see every invoice; everyone else sees their own.
-    rows = db.execute(
-        "SELECT i.id, i.number, i.customer, i.amount_cents, i.status, i.issued_on,"
-        " u.username AS owner FROM invoices i JOIN users u ON u.id = i.owner_id"
-        " WHERE i.owner_id = ? OR ? = 'admin' ORDER BY i.id",
-        (user["id"], user["role"]),
-    ).fetchall()
-    return render_template("invoices.html", invoices=rows)
+    query = request.args.get("q", "").strip()[:MAX_SEARCH_LENGTH]
+    if query:
+        rows = search_invoices(db, user, query)
+    else:
+        # Admins see every invoice; everyone else sees their own.
+        rows = db.execute(
+            "SELECT i.id, i.number, i.customer, i.amount_cents, i.status, i.issued_on,"
+            " u.username AS owner FROM invoices i JOIN users u ON u.id = i.owner_id"
+            " WHERE i.owner_id = ? OR ? = 'admin' ORDER BY i.id",
+            (user["id"], user["role"]),
+        ).fetchall()
+    return render_template("invoices.html", invoices=rows, query=query)
 
 
 @bp.get("/invoices/<int:invoice_id>")

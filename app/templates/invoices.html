@@ -2,6 +2,11 @@
 {% block title %}Invoices{% endblock %}
 {% block content %}
 <h1>Invoices</h1>
+<form method="get" action="{{ url_for('lab.invoices') }}" class="search">
+  <label>Search by customer or number <input name="q" type="search" value="{{ query }}" maxlength="200"></label>
+  <button type="submit">Search</button>
+  {% if query %}<a href="{{ url_for('lab.invoices') }}">Show all</a>{% endif %}
+</form>
 <table>
   <thead><tr><th>Number</th><th>Customer</th><th>Amount</th><th>Status</th><th>Issued</th><th>Owner</th></tr></thead>
   <tbody>
@@ -15,7 +20,7 @@
       <td>{{ inv['owner'] }}</td>
     </tr>
   {% else %}
-    <tr><td colspan="6">No invoices yet.</td></tr>
+    <tr><td colspan="6">{{ "No invoices match that search." if query else "No invoices yet." }}</td></tr>
   {% endfor %}
   </tbody>
 </table>

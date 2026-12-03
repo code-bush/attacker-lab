@@ -27,3 +27,11 @@ paths = [
     "security/bandit-expected.json",
     "security/semgrep-expected.json",
 ]
+
+[a05-sqli]
+paths = [
+    "app/invoices.py",
+    "tests/test_search.py",
+    "security/bandit-expected.json",
+    "security/semgrep-expected.json",
+]

@@ -224,6 +224,26 @@ def test_invoices_open_for_their_owner_and_admin(app: Flask) -> None:
     assert alice.get("/admin").status_code == HTTPStatus.FORBIDDEN
 
 
+def test_search_finds_your_invoices_by_customer_or_number(app: Flask) -> None:
+    alice, admin = signed_in(app, "alice"), signed_in(app, "admin")
+    by_customer = alice.get("/invoices?q=harbour").get_data(as_text=True)
+    assert "INV-1001" in by_customer
+    assert "INV-1002" not in by_customer
+    by_number = alice.get("/invoices?q=1002").get_data(as_text=True)
+    assert "INV-1002" in by_number
+    assert "INV-1001" not in by_number
+    assert 'value="1002"' in by_number, "the search box keeps the term"
+    nothing = alice.get("/invoices?q=no-such-customer").get_data(as_text=True)
+    assert "No invoices match that search." in nothing
+    assert "INV-" not in nothing
+    # bob's invoices are not alice's to find; the admin finds every invoice.
+    assert "INV-2001" not in alice.get("/invoices?q=riverside").get_data(as_text=True)
+    assert "INV-2001" in admin.get("/invoices?q=riverside").get_data(as_text=True)
+    everything = alice.get("/invoices?q=").get_data(as_text=True)
+    assert "INV-1001" in everything
+    assert "INV-1002" in everything
+
+
 def test_comments_are_stored_and_escaped(app: Flask) -> None:
     alice = signed_in(app, "alice")
     token = alice.csrf("/invoices/1")
