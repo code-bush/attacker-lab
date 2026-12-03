@@ -130,3 +130,18 @@ def lab() -> Iterator[Lab]:
         yield lab
     finally:
         compose_down(lab.project, lab.env)
+
+
+# Run in the app container after a test that may lock accounts, so later tests that sign in
+# against the same lab are not refused.
+UNLOCK_SIGN_INS = (
+    "import sqlite3; c = sqlite3.connect('/data/lab.db');"
+    " c.execute('UPDATE users SET failed_logins = 0, locked_until = NULL');"
+    " c.commit()"
+)
+
+
+def unlock_sign_ins(lab: Lab) -> None:
+    """Undo what failed sign-ins left in the lab: every account unlocked."""
+    result = lab.exec("app", "python", "-c", UNLOCK_SIGN_INS)
+    assert result.returncode == 0, result.stderr

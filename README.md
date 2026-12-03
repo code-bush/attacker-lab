@@ -122,6 +122,7 @@ as the posts are published.
 | `a04-password-hashing` | A04 Cryptographic Failures | *(not published yet)* |
 | `a05-sqli` | A05 Injection | *(not published yet)* |
 | `a05-xss` | A05 Injection | *(not published yet)* |
+| `a07-lockout` | A07 Authentication Failures | *(not published yet)* |
 
 Run an exploit against the running lab:
 

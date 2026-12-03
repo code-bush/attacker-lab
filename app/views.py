@@ -38,8 +38,6 @@ from app.settings import setting_str
 
 bp = Blueprint("lab", __name__)
 
-MAX_FAILED_LOGINS = 5
-LOCKOUT_SECONDS = 15 * 60
 RESET_TOKEN_SECONDS = 15 * 60
 MIN_PASSWORD_LENGTH = 8
 MAX_COMMENT_LENGTH = 2000
@@ -72,38 +70,14 @@ def login() -> ResponseReturnValue:
     user = db.execute(
         "SELECT id, password_hash FROM users WHERE username = ?", (username,)
     ).fetchone()
-    now = time.time()
     if user is None:
         verify_password(password, DUMMY_HASH)  # same cost as a real check
         SECURITY_LOG.warning("event=login_failed reason=unknown_user")
         return login_failed()
 
-    # Lockout: the attempt is counted before the password is checked, in one statement,
-    # so parallel guesses cannot share a count. No row back means the account is locked,
-    # or MAX_FAILED_LOGINS attempts are already being checked.
-    with db:
-        attempt = db.execute(
-            "UPDATE users SET failed_logins = failed_logins + 1"
-            " WHERE id = ? AND (locked_until IS NULL OR locked_until <= ?) AND failed_logins < ?"
-            " RETURNING failed_logins",
-            (user["id"], now, MAX_FAILED_LOGINS),
-        ).fetchone()
-    if attempt is None:
-        verify_password(password, DUMMY_HASH)
-        SECURITY_LOG.warning("event=login_failed reason=locked user_id=%d", user["id"])
-        return login_failed()
-
+    # VULNERABLE (a07-lockout): checks every guess; nothing counts or limits them. Do not copy.
     if not verify_password(password, user["password_hash"]):
-        lock = attempt["failed_logins"] >= MAX_FAILED_LOGINS
-        if lock:
-            with db:
-                db.execute(
-                    "UPDATE users SET failed_logins = 0, locked_until = ? WHERE id = ?",
-                    (now + LOCKOUT_SECONDS, user["id"]),
-                )
-        SECURITY_LOG.warning(
-            "event=login_failed reason=bad_password user_id=%d locked=%s", user["id"], lock
-        )
+        SECURITY_LOG.warning("event=login_failed reason=bad_password user_id=%d", user["id"])
         return login_failed()
 
     with db:

@@ -1,7 +1,6 @@
 """The lab app, through Flask's test client (no Docker), and its reset through the stack."""
 
 import contextlib
-import logging
 import re
 import sqlite3
 import sys
@@ -21,7 +20,7 @@ from werkzeug.test import TestResponse
 from app import BANNER, create_app, mailbox, seed, sessions
 from app.passwords import hash_password, verify_password
 from app.settings import setting_str
-from app.views import LOGIN_FAILED, MAX_FAILED_LOGINS, RESET_SENT
+from app.views import LOGIN_FAILED, RESET_SENT
 from exploits import _harness
 from tests.conftest import REPO, Lab, run
 
@@ -185,15 +184,6 @@ def test_login_with_wrong_password(client: LabClient) -> None:
     unknown = client.login("nobody", "whatever")
     assert unknown.status_code == HTTPStatus.UNAUTHORIZED
     assert LOGIN_FAILED in unknown.get_data(as_text=True)
-
-
-def test_account_locks_after_repeated_failures(app: Flask, client: LabClient) -> None:
-    for _ in range(MAX_FAILED_LOGINS):
-        assert client.login("bob", "wrong-guess").status_code == HTTPStatus.UNAUTHORIZED
-    assert client.login("bob", seed.SEED_PASSWORDS["bob"]).status_code == HTTPStatus.UNAUTHORIZED
-    with database(app) as conn:
-        row = conn.execute("SELECT locked_until FROM users WHERE username = 'bob'").fetchone()
-    assert row["locked_until"] is not None
 
 
 def test_login_starts_a_new_session(client: LabClient) -> None:
@@ -535,24 +525,6 @@ def test_a_reset_token_works_once_under_concurrency(app: Flask) -> None:
     assert sorted(results) == [HTTPStatus.FOUND] + [HTTPStatus.NOT_FOUND] * 3, results
 
 
-def test_parallel_guesses_share_one_lockout(app: Flask, caplog: pytest.LogCaptureFixture) -> None:
-    def guess(barrier: threading.Barrier) -> int:
-        own = app.test_client()
-        assert isinstance(own, LabClient)
-        token = own.csrf()
-        barrier.wait()
-        data = {"username": "bob", "password": "wrong-guess", "csrf_token": token}
-        return own.post("/login", data=data).status_code
-
-    with caplog.at_level(logging.WARNING, logger="lab.security"):
-        assert set(concurrently(3 * MAX_FAILED_LOGINS, guess)) == {HTTPStatus.UNAUTHORIZED}
-    checked = [r for r in caplog.records if "reason=bad_password" in r.getMessage()]
-    assert 1 <= len(checked) <= MAX_FAILED_LOGINS, f"{len(checked)} passwords were checked"
-    bob = app.test_client()
-    assert isinstance(bob, LabClient)
-    assert bob.login("bob", seed.SEED_PASSWORDS["bob"]).status_code == HTTPStatus.UNAUTHORIZED
-
-
 # Through the real stack: proxy, app and the database volume.
 
 
@@ -636,44 +608,3 @@ def test_make_mail_shows_reset_links_that_a_stolen_database_lacks(lab: Lab) -> N
     assert steal.returncode == 0, f"make steal-db failed:\n{steal.stdout}\n{steal.stderr}"
     stolen = STOLEN_DB.read_bytes()
     assert all(link.rsplit("/", 1)[1].encode() not in stolen for link in links)
-
-
-BOB_ID = 1 + [name for name, _, _ in seed.USERS].index("bob")
-UNLOCK_BOB = (
-    "import sqlite3; c = sqlite3.connect('/data/lab.db');"
-    f" c.execute('UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = {BOB_ID}');"
-    " c.commit()"
-)
-
-
-@pytest.fixture
-def bob_unlocked_afterwards(lab: Lab) -> Iterator[None]:
-    yield
-    unlock = lab.exec("app", "python", "-c", UNLOCK_BOB)
-    assert unlock.returncode == 0, unlock.stderr
-
-
-@pytest.mark.docker
-@pytest.mark.usefixtures("bob_unlocked_afterwards")
-def test_stack_parallel_guesses_share_one_lockout(lab: Lab) -> None:
-    """Through the proxy and waitress's threads: more parallel guesses than the limit."""
-    base_url = f"http://127.0.0.1:{lab.port}"
-
-    def guess(barrier: threading.Barrier) -> int:
-        with httpx.Client(base_url=base_url, timeout=30) as client:
-            match = CSRF.search(client.get("/login").text)
-            assert match
-            barrier.wait()
-            data = {"username": "bob", "password": "wrong-guess", "csrf_token": match[1]}
-            return client.post("/login", data=data).status_code
-
-    assert set(concurrently(4 * MAX_FAILED_LOGINS, guess)) == {HTTPStatus.UNAUTHORIZED}
-    with httpx.Client(base_url=base_url, timeout=30) as client:
-        match = CSRF.search(client.get("/login").text)
-        assert match
-        data = {"username": "bob", "password": seed.SEED_PASSWORDS["bob"], "csrf_token": match[1]}
-        assert client.post("/login", data=data).status_code == HTTPStatus.UNAUTHORIZED
-
-    logs = lab.compose("logs", "--no-log-prefix", "app", check=True).stdout
-    checked = re.findall(rf"reason=bad_password user_id={BOB_ID}\b", logs)
-    assert 1 <= len(checked) <= MAX_FAILED_LOGINS, f"{len(checked)} passwords were checked"

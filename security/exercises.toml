@@ -41,3 +41,13 @@ paths = [
     "tests/test_comments.py",
     "security/expected/a05-xss.json",
 ]
+
+[a07-lockout]
+paths = [
+    "app/__init__.py",
+    "app/schema.sql",
+    "app/settings.py",
+    "app/views.py",
+    "tests/conftest.py",
+    "tests/test_lockout.py",
+]
