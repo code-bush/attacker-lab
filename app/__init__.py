@@ -15,10 +15,12 @@ unless a test passes MAILBOX.
 
 import logging
 import os
+import traceback
 from collections.abc import Mapping
 from pathlib import Path
+from typing import cast
 
-from flask import Flask, render_template
+from flask import Flask, current_app, render_template, request
 from flask.typing import ResponseReturnValue
 from werkzeug.exceptions import HTTPException
 from werkzeug.wrappers import Response
@@ -94,6 +96,23 @@ def _security_headers(response: Response) -> Response:
 
 
 def _error_page(exc: HTTPException) -> ResponseReturnValue:
-    """Error pages carry the banner like every other page, and no internals."""
+    """Error pages carry the banner like every other page. With ?debug=1 in the URL, the
+    page is a debug page instead: the traceback and the app's whole config."""
     code = exc.code or 500
+    # VULNERABLE (a02-debug): ?debug=1 shows any visitor the traceback and app.config. Do not copy.
+    if request.args.get("debug") == "1":
+        return _debug_page(exc, code)
     return render_template("error.html", code=code, name=exc.name), code
+
+
+def _debug_page(exc: HTTPException, code: int) -> ResponseReturnValue:
+    """The traceback of what went wrong (for a 500, of the exception behind it) and every
+    config value, as a developer would want them while debugging."""
+    # Flask wraps an unhandled exception in InternalServerError; show the original.
+    original = getattr(exc, "original_exception", None)
+    error = original if isinstance(original, BaseException) else exc
+    trace = "".join(traceback.format_exception(error))
+    # Flask's Config subclasses a bare dict, so its values type as Unknown (app/settings.py).
+    values = cast("dict[str, object]", current_app.config)
+    config = sorted((key, str(value)) for key, value in values.items())
+    return render_template("debug.html", code=code, name=exc.name, trace=trace, config=config), code

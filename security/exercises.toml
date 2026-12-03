@@ -20,6 +20,13 @@ paths = [
     "security/expected/a01-ssrf.json",
 ]
 
+[a02-debug]
+paths = [
+    "app/__init__.py",
+    "app/templates/debug.html",
+    "tests/test_debug.py",
+]
+
 [a04-password-hashing]
 paths = [
     "app/passwords.py",
