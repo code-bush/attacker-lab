@@ -7,7 +7,7 @@ version = "0.0.0"
 description = "Never installed, never imported: old releases pinned only to be audited."
 requires-python = ">=3.8"
 dependencies = [
-    "Flask==0.12.2",
+    "Flask==3.1.3",
     "Jinja2==2.10",
     "PyYAML==5.3",
     "requests==2.19.1",
