@@ -51,3 +51,8 @@ updates:
       base-images:
         patterns:
           - "*"
+    # The lab targets Python 3.13 (ruff py313, pyright 3.13). Take patch releases of the
+    # python image only; a new minor version is a deliberate change, not an update.
+    ignore:
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
