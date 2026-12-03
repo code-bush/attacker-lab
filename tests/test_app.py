@@ -142,8 +142,22 @@ PAGES: list[tuple[str | None, str, str | None, HTTPStatus]] = [
     ),
     ("/invoices/<int:invoice_id>/pay", "/invoices/1/pay", "alice", HTTPStatus.METHOD_NOT_ALLOWED),
     ("/invoices/import", "/invoices/import", "alice", HTTPStatus.METHOD_NOT_ALLOWED),
+    (
+        "/invoices/<int:invoice_id>/export/<plugin_id>",
+        "/invoices/1/export/0123456789abcdef",
+        "alice",
+        HTTPStatus.NOT_FOUND,
+    ),
     ("/admin", "/admin", "admin", HTTPStatus.OK),
     ("/admin", "/admin", "alice", HTTPStatus.FORBIDDEN),
+    ("/admin/plugins", "/admin/plugins", "admin", HTTPStatus.OK),
+    ("/admin/plugins", "/admin/plugins", "alice", HTTPStatus.FORBIDDEN),
+    (
+        "/admin/plugins/<plugin_id>/delete",
+        "/admin/plugins/0123456789abcdef/delete",
+        "admin",
+        HTTPStatus.METHOD_NOT_ALLOWED,
+    ),
     (None, "/no-such-page", None, HTTPStatus.NOT_FOUND),
 ]
 NOT_PAGES = {"/healthz", "/static/<path:filename>"}

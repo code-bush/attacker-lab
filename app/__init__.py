@@ -9,7 +9,8 @@ environment unless a test passes them in ``config``:
 - LAB_DATABASE        the SQLite file (default /data/lab.db, a named volume)
 
 The reader's mailbox (app/mailbox.py) is mailbox.db in the same directory as the database,
-unless a test passes MAILBOX.
+unless a test passes MAILBOX. Uploaded invoice export plugins (app/plugins.py) live in
+plugins/ in that directory too, unless a test passes PLUGIN_DIR.
 - LAB_ADMIN_PASSWORD  the admin's seed password (default in app/seed.py)
 """
 
@@ -33,6 +34,7 @@ BANNER = "Deliberately vulnerable training lab. Never expose to a network."
 DEFAULT_PORT = 8088
 DEFAULT_DATABASE = "/data/lab.db"
 MAILBOX_FILE = "mailbox.db"
+PLUGIN_DIR_NAME = "plugins"
 MAX_PORT = 65535
 
 
@@ -55,6 +57,9 @@ def create_app(config: Mapping[str, object] | None = None) -> Flask:
         app.config.from_mapping(config)
     if "MAILBOX" not in app.config:
         app.config["MAILBOX"] = str(Path(setting_str(app, "DATABASE")).with_name(MAILBOX_FILE))
+    if "PLUGIN_DIR" not in app.config:
+        database = Path(setting_str(app, "DATABASE"))
+        app.config["PLUGIN_DIR"] = str(database.with_name(PLUGIN_DIR_NAME))
     if "LAB_PORT" not in app.config:
         app.config["LAB_PORT"] = _port_from_env()
     port = setting(app, "LAB_PORT")

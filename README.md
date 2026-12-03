@@ -13,10 +13,11 @@ browser, `curl` and the ready-made Python scripts in `exploits/`, and then read 
 fix for each hole.
 
 Brightledger has users, invoices, comments on invoices, a pay form for invoices, a password
-reset, and an admin page. A second container plays a cloud metadata service that hands out fake credentials,
-the target of the SSRF exercise. Nothing in the lab is real: the accounts, invoices,
-email addresses and credentials are all made up, and the credentials contain `EXAMPLE` or
-start with `lab-`.
+reset, and an admin page where the admin installs invoice export plugins. A second
+container plays a cloud metadata service that hands out fake credentials, the target of
+the SSRF exercise. Nothing in the lab is real: the accounts, invoices, email addresses and
+credentials are all made up, and the credentials contain `EXAMPLE` or start with `lab-`.
+No money moves when an invoice is paid: the lab only records it.
 
 ## Requirements
 
@@ -125,6 +126,7 @@ as the posts are published.
 | `a05-sqli` | A05 Injection | *(not published yet)* |
 | `a05-xss` | A05 Injection | *(not published yet)* |
 | `a06-discount` | A06 Insecure Design | *(not published yet)* |
+| `a08-plugin-signing` | A08 Software or Data Integrity Failures | *(not published yet)* |
 | `a07-lockout` | A07 Authentication Failures | *(not published yet)* |
 | `a07-reset-token` | A07 Authentication Failures | *(not published yet)* |
 | `a07-session-fixation` | A07 Authentication Failures | *(not published yet)* |

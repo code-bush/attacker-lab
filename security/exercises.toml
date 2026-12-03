@@ -90,3 +90,22 @@ paths = [
     "app/views.py",
     "tests/test_discount.py",
 ]
+
+[a08-plugin-signing]
+paths = [
+    ".gitattributes",
+    "README.md",
+    "app/__init__.py",
+    "app/keys/plugin-signing.pub.pem",
+    "app/plugins.py",
+    "app/templates/admin_plugins.html",
+    "app/views.py",
+    "exercises/a08/invoice_summary.py",
+    "exercises/a08/invoice_summary.py.sig",
+    "pyproject.toml",
+    "scripts/check_licences.py",
+    "tests/test_licences.py",
+    "tests/test_plugin_signing.py",
+    "tests/test_plugins.py",
+    "uv.lock",
+]

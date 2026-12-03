@@ -6,6 +6,7 @@ import re
 import sqlite3
 import time
 import urllib.request
+from pathlib import Path
 
 from flask import (
     Blueprint,
@@ -22,7 +23,7 @@ from flask import (
 from flask.typing import ResponseReturnValue
 from werkzeug.wrappers import Response as BaseResponse
 
-from app import mailbox, sessions
+from app import mailbox, plugins, sessions
 from app.db import get_db
 from app.invoices import get_invoice, search_invoices
 from app.passwords import DUMMY_HASH, hash_password, verify_password
@@ -58,6 +59,7 @@ PAYMENT_REFUSED = "That payment was refused; nothing was paid."
 NOT_PAYABLE = "This invoice is not waiting for payment."
 # A total in pence, as the pay form sends it: digits only, at most nine of them.
 TOTAL_CENTS = re.compile(r"[0-9]{1,9}")
+PLUGIN_REFUSED = "That plugin was refused; nothing was installed."
 
 
 @bp.get("/healthz")
@@ -161,7 +163,30 @@ def invoice_page(inv: sqlite3.Row) -> str:
         comments=comments,
         payment=payment_for(db, inv["id"]),
         discounts=dict(DISCOUNT_CODES),
+        plugins=plugins.installed(plugin_dir()),
     )
+
+
+def plugin_dir() -> Path:
+    return Path(setting_str(current_app, "PLUGIN_DIR"))
+
+
+@bp.get("/invoices/<int:invoice_id>/export/<plugin_id>")
+@login_required
+def export_invoice(invoice_id: int, plugin_id: str) -> ResponseReturnValue:
+    """The invoice as an installed export plugin renders it, as plain text."""
+    inv = visible_invoice(invoice_id)
+    module = plugins.load(plugin_dir(), plugin_id)
+    if module is None:
+        abort(404)
+    text = plugins.render(module, inv)
+    SECURITY_LOG.info(
+        "event=invoice_exported user_id=%d invoice_id=%d plugin_id=%s",
+        current_user()["id"],
+        inv["id"],
+        plugin_id,
+    )
+    return Response(text, content_type="text/plain; charset=utf-8")
 
 
 @bp.post("/invoices/<int:invoice_id>/comments")
@@ -327,3 +352,45 @@ def admin() -> ResponseReturnValue:
     )
     SECURITY_LOG.info("event=admin_view user_id=%d", current_user()["id"])
     return render_template("admin.html", users=users, now=time.time())
+
+
+@bp.route("/admin/plugins", methods=["GET", "POST"])
+@admin_required
+def admin_plugins() -> ResponseReturnValue:
+    """The installed export plugins, and the form that installs another."""
+    directory = plugin_dir()
+    if request.method == "GET":
+        return render_template("admin_plugins.html", plugins=plugins.installed(directory))
+    upload = request.files.get("plugin")
+    # The client's file name only has to end in .py; the server names the stored file.
+    if upload is None or not (upload.filename or "").endswith(".py"):
+        return plugin_refused("Choose a .py file.")
+    source = upload.stream.read(plugins.MAX_PLUGIN_BYTES + 1)
+    if not source or len(source) > plugins.MAX_PLUGIN_BYTES:
+        return plugin_refused(f"A plugin is 1 to {plugins.MAX_PLUGIN_BYTES} bytes.")
+    plugin_id = plugins.store(directory, source)
+    SECURITY_LOG.info(
+        "event=plugin_installed user_id=%d plugin_id=%s bytes=%d",
+        current_user()["id"],
+        plugin_id,
+        len(source),
+    )
+    flash(f"Installed plugin {plugin_id}.")
+    return redirect(url_for("lab.admin_plugins"))
+
+
+def plugin_refused(why: str) -> ResponseReturnValue:
+    flash(f"{PLUGIN_REFUSED} {why}")
+    return render_template("admin_plugins.html", plugins=plugins.installed(plugin_dir())), 400
+
+
+@bp.post("/admin/plugins/<plugin_id>/delete")
+@admin_required
+def delete_plugin(plugin_id: str) -> ResponseReturnValue:
+    if not plugins.remove(plugin_dir(), plugin_id):
+        abort(404)
+    SECURITY_LOG.info(
+        "event=plugin_removed user_id=%d plugin_id=%s", current_user()["id"], plugin_id
+    )
+    flash(f"Removed plugin {plugin_id}.")
+    return redirect(url_for("lab.admin_plugins"))

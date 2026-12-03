@@ -39,4 +39,12 @@
 </form>
 <script src="{{ url_for('static', filename='pay.js') }}" defer></script>
 {% endif %}
+{% if plugins %}
+<h2>Export</h2>
+<ul class="exports">
+{% for plugin in plugins %}
+  <li><a href="{{ url_for('lab.export_invoice', invoice_id=invoice['id'], plugin_id=plugin) }}">Export with plugin {{ plugin }}</a></li>
+{% endfor %}
+</ul>
+{% endif %}
 {% endblock %}

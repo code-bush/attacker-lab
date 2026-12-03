@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Export plugins{% endblock %}
+{% block content %}
+<h1>Invoice export plugins</h1>
+<p>A plugin is a Python file with a function <code>render(invoice: dict) -&gt; str</code>.
+Each installed plugin adds an export link to every invoice page.</p>
+<table>
+  <thead><tr><th>Plugin</th><th></th></tr></thead>
+  <tbody>
+  {% for plugin in plugins %}
+    <tr>
+      <td class="plugin-id">{{ plugin }}</td>
+      <td>
+        <form method="post" action="{{ url_for('lab.delete_plugin', plugin_id=plugin) }}" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit">Remove</button>
+        </form>
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="2">No plugins installed.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<h2>Install a plugin</h2>
+<form method="post" action="{{ url_for('lab.admin_plugins') }}" enctype="multipart/form-data">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label>Plugin (.py) <input name="plugin" type="file" accept=".py" required></label>
+  <button type="submit">Install</button>
+</form>
+{% endblock %}
