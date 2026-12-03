@@ -14,6 +14,11 @@ This is a stub. The full README follows with the lab app.
 
 Docker Desktop on macOS and Windows is untested.
 
+Start the lab with `make up` only, never with `docker compose up` directly. `make up` checks
+the engine version and verifies, before any container starts, that the lab network has no
+address on your machine; it removes the lab if that check fails. Plain `docker compose up`
+skips both checks, and on an older engine the lab could reach services on your machine.
+
 ## Run
 
 ```console

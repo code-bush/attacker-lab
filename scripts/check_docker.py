@@ -1,7 +1,7 @@
 """Docker checks around `make up`. Both fail closed.
 
     python3 scripts/check_docker.py engine    before start: Docker Engine is new enough
-    python3 scripts/check_docker.py network   after start: the lab network is isolated
+    python3 scripts/check_docker.py network   after create, before start: lab network isolated
 
 The lab network relies on the bridge option `gateway_mode_ipv4: isolated`, added in
 Docker Engine 28.0.0. Without it an internal network still gets an address on the host,
@@ -12,7 +12,10 @@ not know the option, so the check runs before start and the result is verified a
 import json
 import logging
 import re
-import subprocess  # nosec B404 -- runs the docker CLI with fixed arguments only
+
+# Runs the docker CLI with an argument list and no shell. The only variable argument is the
+# network name read from `docker compose config`; compose limits project names to [a-z0-9_-].
+import subprocess  # nosec B404  # see the comment above
 import sys
 from typing import Any
 
@@ -49,19 +52,25 @@ def network_problem(network: dict[str, Any]) -> str | None:
     name = network.get("Name", "lab")
     if network.get("Internal") is not True:
         return f"network {name} is not internal"
+    if network.get("EnableIPv6") is not False:
+        return (
+            f"network {name} has IPv6 enabled, which gives the host an address on it; "
+            "the lab needs IPv6 off on its networks (enable_ipv6: false in compose.yaml, "
+            "and nothing in the daemon's default-network-opts may turn it back on)"
+        )
     options: dict[str, str] = network.get("Options") or {}
     if options.get(GATEWAY_MODE_OPTION) != "isolated":
-        return f"network {name} lacks {GATEWAY_MODE_OPTION}=isolated"
+        return f"network {name} lacks {GATEWAY_MODE_OPTION}=isolated. {MIN_ENGINE_TEXT}"
     ipam: dict[str, Any] = network.get("IPAM") or {}
     configs: list[dict[str, Any]] = ipam.get("Config") or []
     gateways: list[str] = [cfg["Gateway"] for cfg in configs if cfg.get("Gateway")]
     if gateways:
-        return f"network {name} has a host-side gateway address {gateways}"
+        return f"network {name} has a host-side gateway address {gateways}. {MIN_ENGINE_TEXT}"
     return None
 
 
 def docker(*args: str) -> str:
-    result = subprocess.run(  # nosec B603 B607 -- fixed args, no shell; docker from PATH
+    result = subprocess.run(  # nosec B603 B607  # list args, no shell; docker found on PATH
         ["docker", *args], capture_output=True, text=True, timeout=60, check=False
     )
     if result.returncode != 0:
@@ -92,7 +101,7 @@ def check_network() -> int:
         return EXIT_FAIL
     problem = network_problem(inspected[0])
     if problem:
-        LOG.error("%s: the lab could reach the host. %s", problem, MIN_ENGINE_TEXT)
+        LOG.error("the lab could reach this host: %s", problem)
         return EXIT_FAIL
     return EXIT_OK
 

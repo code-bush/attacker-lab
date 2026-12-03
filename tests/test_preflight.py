@@ -16,13 +16,14 @@ from tests.conftest import REPO, free_port
 ISOLATED_NETWORK: dict[str, Any] = {
     "Name": "attacker-lab_lab",
     "Internal": True,
+    "EnableIPv6": False,
     "Options": {check_docker.GATEWAY_MODE_OPTION: "isolated"},
-    "IPAM": {"Driver": "default", "Config": [{"Subnet": "172.30.0.0/16"}]},
+    "IPAM": {"Driver": "default", "Config": [{"Subnet": "192.0.2.0/24"}]},
 }
 # What an engine older than 28.0.0 gives back: the option is kept as an unknown string,
 # and the bridge still gets a gateway address on the host.
 OLD_ENGINE_NETWORK: dict[str, Any] = ISOLATED_NETWORK | {
-    "IPAM": {"Driver": "default", "Config": [{"Subnet": "172.30.0.0/16", "Gateway": "172.30.0.1"}]}
+    "IPAM": {"Driver": "default", "Config": [{"Subnet": "192.0.2.0/24", "Gateway": "192.0.2.1"}]}
 }
 
 
@@ -54,18 +55,27 @@ UNISOLATED: list[tuple[dict[str, Any], str]] = [
     (ISOLATED_NETWORK | {"Options": {}}, check_docker.GATEWAY_MODE_OPTION),
     (ISOLATED_NETWORK | {"Options": None}, check_docker.GATEWAY_MODE_OPTION),
     (ISOLATED_NETWORK | {"Internal": False}, "not internal"),
+    (ISOLATED_NETWORK | {"EnableIPv6": True}, "IPv6"),
+    (ISOLATED_NETWORK | {"EnableIPv6": None}, "IPv6"),
 ]
 
 
 @pytest.mark.parametrize(
     ("network", "expected"),
     UNISOLATED,
-    ids=["host-gateway", "option-absent", "options-null", "not-internal"],
+    ids=["host-gateway", "option-absent", "options-null", "not-internal", "ipv6", "ipv6-unknown"],
 )
 def test_unisolated_network_fails(network: dict[str, Any], expected: str) -> None:
     problem = check_docker.network_problem(network)
     assert problem is not None
     assert expected in problem
+
+
+def test_ipv6_problem_is_not_blamed_on_the_engine_version() -> None:
+    problem = check_docker.network_problem(ISOLATED_NETWORK | {"EnableIPv6": True})
+    assert problem is not None
+    assert "IPv6" in problem
+    assert check_docker.MIN_ENGINE_TEXT not in problem
 
 
 FAKE_DOCKER = """#!{python}
@@ -126,12 +136,35 @@ def test_make_up_refuses_an_unreadable_engine_version(tmp_path: Path) -> None:
     assert not any(call.startswith("compose up") for call in calls), calls
 
 
-def test_make_up_stops_the_lab_when_the_network_is_not_isolated(tmp_path: Path) -> None:
-    code, output, calls = make_up(tmp_path, "28.0.0", OLD_ENGINE_NETWORK)
+def first_call(calls: list[str], prefix: str) -> int:
+    """Index of the first docker call that starts with prefix, or -1."""
+    return next((i for i, call in enumerate(calls) if call.startswith(prefix)), -1)
+
+
+@pytest.mark.parametrize(
+    ("network", "expected"),
+    [(OLD_ENGINE_NETWORK, "gateway"), (ISOLATED_NETWORK | {"EnableIPv6": True}, "IPv6")],
+    ids=["host-gateway", "ipv6"],
+)
+def test_make_up_removes_the_lab_before_start_when_not_isolated(
+    tmp_path: Path, network: dict[str, Any], expected: str
+) -> None:
+    code, output, calls = make_up(tmp_path, "28.0.0", network)
     assert code != 0, output
-    assert "gateway" in output
-    up_index = next(i for i, call in enumerate(calls) if call.startswith("compose up"))
-    assert any(call.startswith("compose down") for call in calls[up_index:]), calls
+    assert expected in output
+    created, inspected = first_call(calls, "compose create"), first_call(calls, "network inspect")
+    assert 0 <= created < inspected, calls
+    assert first_call(calls, "compose up") == -1, f"the lab was started: {calls}"
+    assert any(call.startswith("compose down") for call in calls[inspected:]), calls
+
+
+def test_make_up_checks_the_network_before_starting(tmp_path: Path) -> None:
+    code, output, calls = make_up(tmp_path, "28.0.0", ISOLATED_NETWORK)
+    assert code == 0, output
+    created = first_call(calls, "compose create")
+    inspected = first_call(calls, "network inspect")
+    started = first_call(calls, "compose up")
+    assert 0 <= created < inspected < started, calls
 
 
 def test_make_up_succeeds_with_an_isolated_network(tmp_path: Path) -> None:

@@ -154,6 +154,8 @@ def test_compose_network_layout(lab: Lab) -> None:
     edge, lab_net = lab.network("edge"), lab.network("lab")
     assert edge["Internal"] is False
     assert lab_net["Internal"] is True
+    assert edge["EnableIPv6"] is False
+    assert lab_net["EnableIPv6"] is False
     # No address for the host on the lab bridge, so the host is not a gateway out of it.
     assert lab_net["Options"].get("com.docker.network.bridge.gateway_mode_ipv4") == "isolated"
     assert all(not cfg.get("Gateway") for cfg in lab_net["IPAM"]["Config"])
@@ -179,6 +181,15 @@ def test_app_cannot_reach_the_internet(lab: Lab) -> None:
     resolve = lab.exec("app", "python", "-c", RESOLVE_PROBE, DNS_PROBE_NAME)
     assert resolve.returncode == 0, f"app resolved {DNS_PROBE_NAME}: {resolve.stdout}"
     assert resolve.stdout.startswith("blocked:")
+
+
+def test_app_has_no_ipv6_address_beyond_loopback(lab: Lab) -> None:
+    if6 = lab.exec("app", "cat", "/proc/net/if_inet6")
+    if if6.returncode != 0:
+        assert "No such file" in if6.stderr, if6.stderr  # IPv6 off in the kernel: no addresses
+        return
+    interfaces = {line.split()[-1] for line in if6.stdout.splitlines() if line.strip()}
+    assert interfaces <= {"lo"}, f"app has IPv6 on {interfaces}:\n{if6.stdout}"
 
 
 def test_app_routing_table_has_no_default_route(lab: Lab) -> None:

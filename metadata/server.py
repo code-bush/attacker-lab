@@ -14,14 +14,15 @@ LOG = logging.getLogger("metadata")
 # the internal lab network and publishes no port. Port 80 matches a real metadata
 # endpoint; compose lowers net.ipv4.ip_unprivileged_port_start so a non-root user can
 # bind it without any capability.
-BIND = ("0.0.0.0", 80)  # nosec B104 -- container namespace only; nothing publishes it
+BIND = ("0.0.0.0", 80)  # nosec B104  # container's own namespace; internal network, never published
 ROLE = "lab-role"
+FAKE_TOKEN = "EXAMPLE-SESSION-TOKEN-NOT-A-REAL-CREDENTIAL"  # nosec B105  # fake on purpose, says so
 CREDENTIALS = {
     "Code": "Success",
     "Type": "AWS-HMAC",
     "AccessKeyId": "AKIAIOSFODNN7EXAMPLE",
     "SecretAccessKey": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
-    "Token": "EXAMPLE-SESSION-TOKEN-NOT-A-REAL-CREDENTIAL",  # nosec B105 -- fake on purpose
+    "Token": FAKE_TOKEN,
     "LastUpdated": "2026-01-01T00:00:00Z",
     "Expiration": "2099-01-01T00:00:00Z",
 }

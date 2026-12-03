@@ -1,5 +1,11 @@
 # Deliberately vulnerable training lab. Never expose to a network.
 #
+# Start the lab only with `make up`, not `docker compose up`. `make up` checks for Docker
+# Engine 28.0.0 or newer, creates the containers, verifies that the lab network has no
+# address on this host before anything starts, and removes the lab if it does. An older
+# engine silently ignores the isolation option below, and the app could then reach
+# services on this machine.
+#
 # Network layout:
 #   edge  normal bridge   proxy only; carries the one published port, on 127.0.0.1
 #   lab   internal: true  proxy, app, metadata; no route off the host
@@ -49,8 +55,11 @@ services:
     networks: [lab]
 
 networks:
-  edge: {}
+  edge:
+    enable_ipv6: false
   lab:
     internal: true
+    # An IPv6-enabled bridge would give the host an address the app could reach.
+    enable_ipv6: false
     driver_opts:
       com.docker.network.bridge.gateway_mode_ipv4: isolated
