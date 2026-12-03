@@ -4,7 +4,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # main is the vulnerable lab, each tag fix-<id> one fix on it, and fixed every fix.
+    branches: [main, fixed]
     tags: ["fix-*"]
   pull_request:
 
@@ -63,11 +64,15 @@ jobs:
   lab:
     name: lab, isolation and exploits (compose)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
+      # Full history and the tags: test_every_exploit_fails_on_its_fix_tag builds the lab
+      # from each tag fix-<id>.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: ${{ env.UV_VERSION }}
@@ -79,8 +84,64 @@ jobs:
       # here with its own message. The tests then start the lab with `make up`, all gates.
       - name: Docker Engine is new enough for the lab
         run: python3 scripts/check_docker.py engine
+      # Where the a02-default-creds fix is in (its tag, its branch, and `fixed`), the admin
+      # has no published password, and the exploits that sign in as admin need the real
+      # one. The lab is then seeded with a random password made for this run: masked in
+      # the log, never printed, and set for this step only. Elsewhere the admin keeps the
+      # published seed password, which a02-default-creds exploits, so none is set.
       - name: Lab tests (make up, isolation, reset, tests/test_exploits.py)
-        run: uv run pytest -v -m docker
+        env:
+          ADMIN_PASSWORD_FIXED: >-
+            ${{ contains(fromJSON('["fixed", "fix-a02-default-creds", "fix/a02-default-creds"]'),
+            github.head_ref || github.ref_name) }}
+        run: |
+          if [ "$ADMIN_PASSWORD_FIXED" = true ]; then
+            LAB_ADMIN_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')
+            printf '::add-mask::%s\n' "$LAB_ADMIN_PASSWORD"
+            export LAB_ADMIN_PASSWORD
+          fi
+          uv run pytest -v -m docker
+
+  fix-tags:
+    name: signatures and fix tags
+    # A pull request's merge commit is GitHub's, not signed with the pinned key, and so
+    # are commits from Dependabot: signatures are checked on pushes, of main, fixed and
+    # the fix tags.
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      # The primary key in security/signing-key.asc. Every commit and fix tag must carry a
+      # good signature by it (tests/test_verify_signatures.py checks the two agree).
+      SIGNER_FINGERPRINT: 2B2EADE07D5E206B9B9E0041769608DA09252F7D
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Shell check of the signature script
+        run: shellcheck .github/scripts/verify-signatures.sh
+      # Every commit on this ref, every fix-* tag and the commit it tags: a good signature
+      # by the pinned key, checked by gpg (git verify-commit, git tag -v).
+      - name: Signatures
+        run: .github/scripts/verify-signatures.sh security/signing-key.asc "$SIGNER_FINGERPRINT" HEAD
+      # The checks below read git's objects; they check that signatures are present, the
+      # step above that they are good. The checkout has origin/main, not a local main.
+      - name: Fix tags (a tag push)
+        if: startsWith(github.ref, 'refs/tags/fix-')
+        run: python3 scripts/check_fix_tags.py --tags --base origin/main
+      - name: Fixed branch (a push of fixed)
+        if: github.ref == 'refs/heads/fixed'
+        run: python3 scripts/check_fix_tags.py --fixed --base origin/main
+      - name: Fix tags (a push of main, once the tags exist)
+        if: github.ref == 'refs/heads/main'
+        run: |
+          if [ -z "$(git tag --list 'fix-*')" ]; then
+            echo "No fix-* tags yet: nothing to check."
+          else
+            python3 scripts/check_fix_tags.py --tags --base origin/main
+          fi
 
   bandit:
     name: bandit (against the expected findings)
