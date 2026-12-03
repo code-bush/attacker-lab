@@ -113,6 +113,7 @@ as the posts are published.
 | ID | OWASP Top 10 class | Post |
 |----|--------------------|------|
 | `a01-idor` | A01 Broken Access Control | *(not published yet)* |
+| `a01-ssrf` | A01 Broken Access Control | *(not published yet)* |
 | `a04-password-hashing` | A04 Cryptographic Failures | *(not published yet)* |
 
 Run an exploit against the running lab:

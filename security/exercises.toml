@@ -8,6 +8,17 @@ paths = [
     "tests/test_app.py",
 ]
 
+[a01-ssrf]
+paths = [
+    "README.md",
+    "app/__init__.py",
+    "app/url_import.py",
+    "app/views.py",
+    "tests/test_url_import.py",
+    "security/bandit-baseline.json",
+    "security/semgrep-expected.json",
+]
+
 [a04-password-hashing]
 paths = [
     "app/passwords.py",

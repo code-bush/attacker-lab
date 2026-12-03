@@ -140,6 +140,7 @@ PAGES: list[tuple[str | None, str, str | None, HTTPStatus]] = [
         "alice",
         HTTPStatus.METHOD_NOT_ALLOWED,
     ),
+    ("/invoices/import", "/invoices/import", "alice", HTTPStatus.METHOD_NOT_ALLOWED),
     ("/admin", "/admin", "admin", HTTPStatus.OK),
     ("/admin", "/admin", "alice", HTTPStatus.FORBIDDEN),
     (None, "/no-such-page", None, HTTPStatus.NOT_FOUND),

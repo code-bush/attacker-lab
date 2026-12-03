@@ -10,5 +10,11 @@
     "rule": "python.lang.security.audit.md5-used-as-password",
     "path": "app/passwords.py",
     "line": 13
+  },
+  {
+    "id": "a01-ssrf",
+    "rule": "python.lang.security.audit.dynamic-urllib-use-detected",
+    "path": "app/views.py",
+    "line": 195
   }
 ]

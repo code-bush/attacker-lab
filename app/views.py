@@ -1,9 +1,11 @@
-"""Brightledger's pages: sign-in, invoices, comments, password reset and admin."""
+"""Brightledger's pages: sign-in, invoices, comments, URL import, password reset and admin."""
 
 import hashlib
+import http.client
 import secrets
 import sqlite3
 import time
+import urllib.request
 
 from flask import (
     Blueprint,
@@ -40,6 +42,9 @@ LOCKOUT_SECONDS = 15 * 60
 RESET_TOKEN_SECONDS = 15 * 60
 MIN_PASSWORD_LENGTH = 8
 MAX_COMMENT_LENGTH = 2000
+MAX_IMPORT_BYTES = 64 * 1024
+IMPORT_TIMEOUT_SECONDS = 5
+IMPORT_FAILED = "Could not import an invoice from that URL."
 LOGIN_FAILED = "Wrong username or password, or the account is locked for a while."
 RESET_SENT = "If that account exists, a reset link is on its way."
 
@@ -178,6 +183,24 @@ def add_comment(invoice_id: int) -> ResponseReturnValue:
                 (inv["id"], current_user()["id"], body, time.time()),
             )
     return redirect(url_for("lab.invoice", invoice_id=inv["id"]))
+
+
+@bp.post("/invoices/import")
+@login_required
+def import_invoice() -> ResponseReturnValue:
+    """Fetch an invoice from a URL and show what came back."""
+    url = request.form.get("url", "").strip()
+    try:
+        # VULNERABLE (a01-ssrf): fetches any URL it is given, internal ones too. Do not copy.
+        with urllib.request.urlopen(url, timeout=IMPORT_TIMEOUT_SECONDS) as response:
+            body: bytes = response.read(MAX_IMPORT_BYTES)
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        SECURITY_LOG.warning("event=import_failed error=%s", type(exc).__name__)
+        flash(IMPORT_FAILED)
+        return render_template("invoice_import.html", url=url, body=None), 400
+    SECURITY_LOG.info("event=import_ok user_id=%d", current_user()["id"])
+    text = body.decode("utf-8", errors="replace")
+    return render_template("invoice_import.html", url=url, body=text)
 
 
 def token_hash(token: str) -> str:

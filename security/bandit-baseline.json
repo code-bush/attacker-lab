@@ -19,6 +19,26 @@
       "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b324_hashlib.html",
       "test_id": "B324",
       "test_name": "hashlib"
+    },
+    {
+      "code": "194         # VULNERABLE (a01-ssrf): fetches any URL it is given, internal ones too. Do not copy.\n195         with urllib.request.urlopen(url, timeout=IMPORT_TIMEOUT_SECONDS) as response:\n196             body: bytes = response.read(MAX_IMPORT_BYTES)\n",
+      "col_offset": 13,
+      "end_col_offset": 72,
+      "filename": "app/views.py",
+      "issue_confidence": "HIGH",
+      "issue_cwe": {
+        "id": 22,
+        "link": "https://cwe.mitre.org/data/definitions/22.html"
+      },
+      "issue_severity": "MEDIUM",
+      "issue_text": "Audit url open for permitted schemes. Allowing use of file:/ or custom schemes is often unexpected.",
+      "line_number": 195,
+      "line_range": [
+        195
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/blacklists/blacklist_calls.html#b310-urllib-urlopen",
+      "test_id": "B310",
+      "test_name": "blacklist"
     }
   ]
 }

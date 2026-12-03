@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Import an invoice{% endblock %}
+{% block content %}
+<h1>Import an invoice</h1>
+<p>From <code>{{ url }}</code></p>
+{% if body is not none %}
+<pre class="imported">{{ body }}</pre>
+{% endif %}
+<p><a href="{{ url_for('lab.invoices') }}">Back to your invoices</a></p>
+{% endblock %}
