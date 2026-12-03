@@ -4,6 +4,7 @@ import contextlib
 import logging
 import re
 import sqlite3
+import sys
 import threading
 from collections.abc import Callable, Generator, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -22,7 +23,7 @@ from app.passwords import hash_password, verify_password
 from app.settings import setting_str
 from app.views import LOGIN_FAILED, MAX_FAILED_LOGINS, RESET_SENT
 from exploits import _harness
-from tests.conftest import Lab, run
+from tests.conftest import REPO, Lab, run
 
 PORT = 8088
 BASE_URL = f"http://127.0.0.1:{PORT}"
@@ -537,6 +538,9 @@ def test_stack_refuses_unknown_host_and_shows_banner(lab: Lab, stack_client: htt
     assert localhost.status_code == HTTPStatus.OK
 
 
+STOLEN_DB = REPO / "stolen" / "lab.db"
+
+
 @pytest.mark.docker
 def test_reset_restores_seed_data(lab: Lab) -> None:
     marker = "comment that make reset must remove"
@@ -548,10 +552,20 @@ def test_reset_restores_seed_data(lab: Lab) -> None:
         posted = client.post("/invoices/1/comments", data={"body": marker, "csrf_token": match[1]})
         assert posted.status_code == HTTPStatus.FOUND
         assert marker in client.get("/invoices/1").text
+    steal = run(["make", "--no-print-directory", "steal-db"], env=lab.env)
+    assert steal.returncode == 0, f"make steal-db failed:\n{steal.stdout}\n{steal.stderr}"
+    assert STOLEN_DB.is_file()
 
     reset = run(["make", "--no-print-directory", "reset"], env=lab.env, timeout=600)
     assert reset.returncode == 0, f"make reset failed:\n{reset.stdout}\n{reset.stderr}"
     assert f"network {lab.project}_lab is isolated" in reset.stderr, reset.stderr
+
+    # A copy stolen before the reset is not this lab's database: an exploit run on it would
+    # report on data the lab no longer holds. The reset throws it away.
+    assert not STOLEN_DB.exists(), "make reset left a stale stolen copy"
+    exploit = run([sys.executable, "exploits/a04-password-hashing.py"], env=lab.env)
+    assert exploit.returncode == _harness.EXIT_UNREACHABLE, exploit.stdout + exploit.stderr
+    assert "make steal-db" in exploit.stderr
 
     with httpx.Client(base_url=f"http://127.0.0.1:{lab.port}", timeout=10) as client:
         stack_login(client, "alice", seed.SEED_PASSWORDS["alice"])

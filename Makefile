@@ -36,8 +36,11 @@ up:
 down:
 	docker compose down
 
-# Removes the lab's containers and volumes, then starts again from a clean state.
+# Removes the lab's containers and volumes, then starts again from a clean state. A copy
+# taken with `make steal-db` belongs to the database that is thrown away, so it goes too:
+# take a new one with `make steal-db`.
 reset:
+	rm -rf stolen
 	docker compose down --volumes --remove-orphans
 	$(MAKE) up
 

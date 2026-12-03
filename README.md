@@ -47,7 +47,8 @@ make steal-db # copy the lab's database to stolen/lab.db (for a04-password-hashi
 
 `make steal-db` plays "a copy of the database leaked". It reads the database file out of
 the running app container and writes it to `stolen/` in your checkout, which git ignores.
-It changes nothing in the lab.
+It changes nothing in the lab. `make reset` deletes `stolen/` along with the lab's data, so
+take a new copy after every reset.
 
 `make up` checks the engine version, creates the containers without starting them, and
 verifies that the lab network has no address on your machine; it removes the lab if that
@@ -136,6 +137,8 @@ git switch main                 # back to the vulnerable lab
 ```
 
 After switching, run `make reset` so the lab is rebuilt from the code you checked out.
+`make reset` also deletes `stolen/`, since that copy came from the database it throws away;
+for `a04-password-hashing`, run `make steal-db` again before the exploit.
 
 ## For contributors
 
