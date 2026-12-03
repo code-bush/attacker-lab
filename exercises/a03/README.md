@@ -38,11 +38,10 @@ then prints one line per distinct advisory. If the evidence is missing, the targ
 
 - CI's `pip-audit` and licence check read only the app's requirements, exported from the
   root `uv.lock`, so they never see this directory.
-- Dependabot version updates watch `uv.lock` at the repository root (`directory: "/"` in
-  `.github/dependabot.yml`) and will not propose upgrades here.
-- GitHub's dependency graph may still read this `pyproject.toml` and raise Dependabot
-  **alerts** for it once the repository is public. That is expected: these pins are the
-  exercise. Dismiss them as "vulnerable code is not actually used".
-- Dependabot **security updates** (a repository setting, separate from the version updates
-  above) would open pull requests that bump these pins once the alerts fire. Keep them off
-  for this repository, or close those pull requests: merging one breaks the exercise.
+- GitHub's dependency graph reads this `pyproject.toml` and raises Dependabot **alerts**
+  for it. That is expected: these pins are the exercise. Dismiss them as "vulnerable code
+  is not actually used".
+- `.github/dependabot.yml` has an entry for this directory that ignores every dependency.
+  Ignore conditions apply to Dependabot security updates as well as version updates, so
+  Dependabot opens no pull request that bumps these pins. If one appears anyway, close
+  it: merging it breaks the exercise.

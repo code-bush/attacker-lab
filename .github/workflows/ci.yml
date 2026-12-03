@@ -6,10 +6,11 @@ on:
   push:
     # main is the vulnerable lab, each tag fix-<id> one fix on it, and fixed every fix.
     branches: [main, fixed]
-    # GitHub creates no push event for tags when more than three are pushed at once, so
-    # this fires only for a few tags re-pushed on their own. The run that checks all the
-    # tags is a push of main (the fix-tags job below), so the tags are pushed first or in
-    # the same atomic push as main and fixed (CONTRIBUTING.md, "Publishing the lab").
+    # GitHub creates no push events at all for a push carrying more than three tags, not
+    # even for the branches in it, so this fires only for a few tags re-pushed on their
+    # own. The run that checks all the tags is a push of main (the fix-tags job below), so
+    # the tags are pushed on their own first, then main and fixed in a separate push
+    # (CONTRIBUTING.md, "Publishing the lab").
     tags: ["fix-*"]
   pull_request:
 
