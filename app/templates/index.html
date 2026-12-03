@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Brightledger</h1>
+<p>Invoices for small businesses. This copy is a training lab: every account and invoice in it is made up.</p>
+{% if g.user %}
+  <p><a href="{{ url_for('lab.invoices') }}">Go to your invoices</a></p>
+{% else %}
+  <p><a href="{{ url_for('lab.login') }}">Sign in</a> or <a href="{{ url_for('lab.reset_request') }}">reset a password</a>.</p>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Reset password{% endblock %}
+{% block content %}
+<h1>Reset your password</h1>
+<p>We send a link to the email address on the account. The lab sends no real email: messages land in the app's outbox table.</p>
+<form method="post" action="{{ url_for('lab.reset_request') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label>Username <input name="username" autocomplete="username" required></label>
+  <button type="submit">Send reset link</button>
+</form>
+{% endblock %}

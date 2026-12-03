@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Invoices{% endblock %}
+{% block content %}
+<h1>Invoices</h1>
+<table>
+  <thead><tr><th>Number</th><th>Customer</th><th>Amount</th><th>Status</th><th>Issued</th><th>Owner</th></tr></thead>
+  <tbody>
+  {% for inv in invoices %}
+    <tr>
+      <td><a href="{{ url_for('lab.invoice', invoice_id=inv['id']) }}">{{ inv['number'] }}</a></td>
+      <td>{{ inv['customer'] }}</td>
+      <td>£{{ '%.2f' % (inv['amount_cents'] / 100) }}</td>
+      <td>{{ inv['status'] }}</td>
+      <td>{{ inv['issued_on'] }}</td>
+      <td>{{ inv['owner'] }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6">No invoices yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

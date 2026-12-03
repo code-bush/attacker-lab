@@ -3,18 +3,29 @@ name = "attacker-lab"
 version = "0.1.0"
 description = "Deliberately vulnerable training lab. Never expose to a network."
 requires-python = ">=3.13"
-dependencies = []
+# The lab app's own dependencies, installed into the app image from uv.lock.
+dependencies = [
+    "flask==3.1.3",
+    "waitress==3.0.2",
+]
 
 [dependency-groups]
+# The exploit scripts run on the reader's machine: stdlib and httpx only.
+exploits = [
+    "httpx==0.28.1",
+]
 dev = [
     "bandit==1.9.4",
+    "pip-audit==2.10.1",
     "pyright==1.1.414",
     "pytest==9.2.0",
     "ruff==0.17.5",
+    "semgrep==1.186.0",
 ]
 
 [tool.uv]
 package = false
+default-groups = ["exploits", "dev"]
 # New releases wait out a 14-day cooldown before they are adopted.
 exclude-newer = "2026-11-19T00:00:00Z"
 
@@ -31,7 +42,7 @@ select = ["E", "W", "F", "I", "B", "UP", "N", "SIM", "PT", "RUF", "T20", "PL"]
 exclude_dirs = ["tests", ".venv"]
 
 [tool.pyright]
-include = ["app", "metadata", "scripts", "tests"]
+include = ["app", "exploits", "metadata", "scripts", "tests"]
 pythonVersion = "3.13"
 typeCheckingMode = "strict"
 

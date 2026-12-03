@@ -1,6 +1,7 @@
 """Checks that need no Docker: image pins and the port pre-check."""
 
 import logging
+import re
 import socket
 from pathlib import Path
 
@@ -54,3 +55,13 @@ def test_check_port_names_lab_port_when_busy(caplog: pytest.LogCaptureFixture) -
 @pytest.mark.parametrize("value", ["", "abc", "0", "70000"])
 def test_check_port_rejects_bad_values(value: str) -> None:
     assert check_port.main(["check_port.py", value]) == check_port.EXIT_USAGE
+
+
+MOUNT_OR_COPY_FROM = re.compile(r"(?:--mount=from=|COPY --from=)(?P<ref>[^\s,]+)")
+
+
+@pytest.mark.parametrize("dockerfile", dockerfiles(), ids=lambda p: p.parent.name)
+def test_images_used_at_build_time_are_pinned_by_digest(dockerfile: Path) -> None:
+    """Images a build copies or mounts from (uv in the app image) carry a digest too."""
+    for match in MOUNT_OR_COPY_FROM.finditer(dockerfile.read_text()):
+        assert re.search(r":[\w.-]+@sha256:[0-9a-f]{64}$", match["ref"]), match["ref"]

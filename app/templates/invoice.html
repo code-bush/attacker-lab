@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}{{ invoice['number'] }}{% endblock %}
+{% block content %}
+<h1>Invoice {{ invoice['number'] }}</h1>
+<dl>
+  <dt>Customer</dt><dd>{{ invoice['customer'] }}</dd>
+  <dt>Amount</dt><dd>£{{ '%.2f' % (invoice['amount_cents'] / 100) }}</dd>
+  <dt>Status</dt><dd>{{ invoice['status'] }}</dd>
+  <dt>Issued</dt><dd>{{ invoice['issued_on'] }}</dd>
+  <dt>Owner</dt><dd>{{ invoice['owner'] }}</dd>
+</dl>
+<h2>Comments</h2>
+<ul class="comments">
+{% for comment in comments %}
+  <li><strong>{{ comment['username'] }}</strong>: {{ comment['body'] }}</li>
+{% else %}
+  <li>No comments yet.</li>
+{% endfor %}
+</ul>
+<form method="post" action="{{ url_for('lab.add_comment', invoice_id=invoice['id']) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label>Add a comment <textarea name="body" rows="3" maxlength="2000" required></textarea></label>
+  <button type="submit">Post</button>
+</form>
+{% endblock %}

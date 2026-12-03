@@ -26,6 +26,8 @@ services:
     image: attacker-lab/proxy:dev
     ports:
       - "127.0.0.1:${LAB_PORT:-8088}:8080"
+    environment:
+      LAB_PORT: ${LAB_PORT:-8088}
     tmpfs:
       # Caddy's data and config directories (XDG_DATA_HOME, XDG_CONFIG_HOME).
       - /data:uid=10003,gid=10003,mode=0700
@@ -37,8 +39,19 @@ services:
 
   app:
     <<: *hardening
-    build: ./app
+    # Built from the repository root so the image installs from uv.lock.
+    build:
+      context: .
+      dockerfile: app/Dockerfile
     image: attacker-lab/app:dev
+    environment:
+      # The app answers only Host 127.0.0.1:<LAB_PORT> or localhost:<LAB_PORT>.
+      LAB_PORT: ${LAB_PORT:-8088}
+      # Unset or empty: the admin keeps the seed password from app/seed.py.
+      LAB_ADMIN_PASSWORD: ${LAB_ADMIN_PASSWORD:-}
+    volumes:
+      # The SQLite database. `make reset` removes this volume, so the lab starts clean.
+      - labdata:/data
     networks: [lab]
     depends_on:
       metadata:
@@ -53,6 +66,9 @@ services:
     sysctls:
       net.ipv4.ip_unprivileged_port_start: 80
     networks: [lab]
+
+volumes:
+  labdata: {}
 
 networks:
   edge:

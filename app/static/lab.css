@@ -1,0 +1,12 @@
+body { font-family: system-ui, sans-serif; margin: 0; color: #1d1d1f; background: #fafafa; }
+.lab-banner { background: #b00020; color: #fff; font-weight: 700; padding: 0.6rem 1rem; text-align: center; }
+header { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; padding: 0.8rem 1rem; border-bottom: 1px solid #ddd; background: #fff; }
+.brand { font-weight: 700; text-decoration: none; color: inherit; }
+nav { display: flex; flex-wrap: wrap; gap: 0.8rem; align-items: center; }
+main { max-width: 52rem; margin: 0 auto; padding: 1rem; }
+.flash { background: #fff4ce; border: 1px solid #e0c060; padding: 0.5rem 0.8rem; }
+label { display: block; margin: 0.6rem 0; }
+input, textarea { display: block; width: 100%; max-width: 24rem; padding: 0.3rem; }
+form.inline { display: inline; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid #eee; }

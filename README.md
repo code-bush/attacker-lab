@@ -1,28 +1,147 @@
 # attacker-lab
 
-**Deliberately vulnerable training lab. Never expose to a network.**
+> **Deliberately vulnerable training lab. Never expose to a network.**
+>
+> Every page of the lab carries that banner. The app in this repository is broken on
+> purpose. Run it only on your own machine, with `make up`, and never deploy it anywhere.
 
-This is a stub. The full README follows with the lab app.
+## What it is for
+
+attacker-lab is a small invoicing app, Brightledger, written for this lab with security
+holes planted in it, one per exercise. You start it on your own machine, break in with a
+browser, `curl` and the ready-made Python scripts in `exploits/`, and then read and run the
+fix for each hole.
+
+Brightledger has users, invoices, comments on invoices, a password reset, and an admin
+page. A second container plays a cloud metadata service that hands out fake credentials,
+the target of the SSRF exercise. Nothing in the lab is real: the accounts, invoices,
+email addresses and credentials are all made up, and the credentials contain `EXAMPLE` or
+start with `lab-`.
 
 ## Requirements
 
-- Linux.
+Tested on Linux only.
+
 - Docker Engine 28.0.0 or newer, with Compose v2 (`docker compose`). The lab network's
   isolation from your machine depends on an Engine 28.0.0 feature; `make up` checks the
   version and refuses to start on anything older.
-- GNU Make and Python 3.
+- Git, to clone this repository.
+- [uv](https://docs.astral.sh/uv/), to run the exploit scripts and the tests. It installs
+  the right Python by itself.
+- GNU Make and Python 3.10 or newer as `python3` (`make up` runs two small checks with it).
 
-Docker Desktop on macOS and Windows is untested.
+Docker Desktop on macOS and Windows will probably work and is untested.
 
-Start the lab with `make up` only, never with `docker compose up` directly. `make up` checks
-the engine version and verifies, before any container starts, that the lab network has no
-address on your machine; it removes the lab if that check fails. Plain `docker compose up`
-skips both checks, and on an older engine the lab could reach services on your machine.
+## Start, stop, reset
 
-## Run
+Start the lab with `make up` only, never with `docker compose up` directly.
 
 ```console
-make up       # http://127.0.0.1:8088/ (set LAB_PORT to change the port)
-make down
-make reset    # throw away all lab state and start clean
+make up       # http://127.0.0.1:8088/ (make up LAB_PORT=8089 to use another port)
+make down     # stop it; the data stays
+make reset    # throw away all lab state, then start again from the seed data
+make logs     # follow the containers' logs
 ```
+
+`make up` checks the engine version, creates the containers without starting them, and
+verifies that the lab network has no address on your machine; it removes the lab if that
+check fails. Plain `docker compose up` skips those checks, and on an older engine the lab
+could reach services on your machine.
+
+The first `make up` downloads the base images and the app's Python packages. After that
+the lab needs no network: the containers have no route to the internet at all.
+
+## How the lab keeps you safe
+
+- **Only your machine can reach it.** The lab is published on `127.0.0.1` only. Docker
+  Engine 28.0.0 also blocks other hosts on your network from reaching ports published on a
+  loopback address: its [release notes](https://docs.docker.com/engine/release-notes/28/#2800)
+  list "Fix a security issue that was allowing neighbor hosts to connect to ports mapped
+  on a loopback address" ([moby/moby#49325](https://github.com/moby/moby/pull/49325)). If
+  your machine runs firewalld, use Engine 28.3.3 or newer: before it, a firewalld reload
+  could open published ports to the local network again
+  ([CVE-2025-54388](https://github.com/moby/moby/security/advisories/GHSA-x4rx-4gw3-53p4),
+  [28.3.3 release notes](https://docs.docker.com/engine/release-notes/28/#2833)).
+- **It cannot reach out.** The app and the metadata service sit on an internal Docker
+  network with no route to the internet or to your machine. A small proxy is the only
+  container on both that network and a normal one, and it forwards to the app and nothing
+  else.
+- **IPv6 stays off** on the lab's networks, because an IPv6-enabled network would give your
+  machine an address the app could reach. If your Docker daemon forces IPv6 on for new
+  networks, `make up` refuses to start and says the network has IPv6 enabled.
+- **It answers only to its own name.** The app serves requests whose `Host` is
+  `127.0.0.1:<port>` or `localhost:<port>` and answers anything else with an empty
+  `421 Misdirected Request`, so a copy reached under another name (by DNS rebinding, say)
+  serves nothing.
+- **Hardened containers.** Every container runs as a non-root user with a read-only root
+  filesystem, all capabilities dropped and `no-new-privileges`. Nothing from your machine
+  is mounted; the database lives on a Docker volume that `make reset` deletes.
+
+## Accounts
+
+| Username | Password             | Role  |
+|----------|----------------------|-------|
+| `alice`  | `lab-sunshine`       | user  |
+| `bob`    | `lab-dragon`         | user  |
+| `admin`  | `lab-admin-changeme` | admin |
+
+These passwords are published here and are good for nothing but this lab. To give the
+admin another password, set it before the first start or a reset:
+`LAB_ADMIN_PASSWORD=... make reset`. The exploit scripts read the same variable.
+
+The lab sends no email. A password reset link goes to the app's `outbox` table instead.
+
+## Exercises
+
+Each exercise has an ID, a planted flaw in `main`, an exploit script
+`exploits/<id>.py`, and a fix. Links to the posts that walk through them are added here
+as the posts are published.
+
+| ID | OWASP Top 10 class | Post |
+|----|--------------------|------|
+| *(none yet; exercises are added one at a time)* | | |
+
+Run an exploit against the running lab:
+
+```console
+uv run exploits/<id>.py
+```
+
+It prints one line and exits `0` if the attack worked, `1` if it did not (the hole is
+fixed, or not planted yet), and `2` if the lab is not running (start it with `make up`).
+
+## Comparing the vulnerable and fixed code
+
+`main` is the vulnerable lab. Each fix is a tag, `fix-<id>`, on a commit made directly on
+top of `main`, so the difference between them is exactly one fix:
+
+```console
+git fetch --tags
+git diff main fix-<id>          # what the fix changes
+git switch --detach fix-<id>    # run the fixed lab: make reset, then the exploit again
+git switch main                 # back to the vulnerable lab
+```
+
+After switching, run `make reset` so the lab is rebuilt from the code you checked out.
+
+## For contributors
+
+The planted flaws are deliberate, and the repository follows the rules the exercises
+teach for everything else.
+
+```console
+uv sync --locked
+uv run ruff format --check . && uv run ruff check . && uv run pyright
+uv run pytest -m "not docker"   # no Docker needed
+uv run pytest                   # also starts the lab with make up and runs the exploits
+```
+
+- Every planted flaw carries a `VULNERABLE (<id>)` comment on the line before it.
+- `bandit` runs against `security/bandit-baseline.json` and `semgrep` against
+  `security/semgrep-expected.json`. Both list only planted findings, and
+  `tests/test_markers.py` checks that each one has its marker. Any other finding fails CI.
+  Why the semgrep rules are fetched rather than kept here:
+  [security/semgrep-rules/README.md](security/semgrep-rules/README.md).
+- Dependencies are pinned in `uv.lock`, actions by commit SHA and images by digest. New
+  releases wait 14 days before they are adopted.
+- `pip-audit` checks the app's dependencies and `gitleaks` the whole history in CI.

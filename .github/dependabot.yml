@@ -1,0 +1,41 @@
+# Version updates wait out a 14-day cooldown: a release is adopted only once it is two
+# weeks old, the same rule as uv's exclude-newer in pyproject.toml.
+version: 2
+updates:
+  # The app, the exploit harness and the dev tools, all in uv.lock.
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 14
+    groups:
+      python:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 14
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+
+  # Base images, pinned by tag and digest.
+  - package-ecosystem: "docker"
+    directories:
+      - "/app"
+      - "/metadata"
+      - "/proxy"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 14
+    groups:
+      base-images:
+        patterns:
+          - "*"

@@ -1,0 +1,186 @@
+# The lab's checks. Every action is pinned by full commit SHA (version in the comment), and
+# Dependabot proposes updates after a 14-day cooldown (.github/dependabot.yml).
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["fix-*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  UV_VERSION: "0.13.9"
+  # semgrep-rules is under the Semgrep Rules License v1.0, which does not allow
+  # redistributing the rules, so they are fetched here at a pinned commit rather than
+  # copied into this repository. See security/semgrep-rules/README.md.
+  SEMGREP_RULES_REPOSITORY: semgrep/semgrep-rules
+  SEMGREP_RULES_SHA: a5ad1714f00c9f7fde980cab0ea1d6dc6d414fd2 # develop, 2026-11-10
+
+jobs:
+  lint:
+    name: ruff and pyright
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - run: uv sync --locked
+      - run: uv run ruff format --check .
+      - run: uv run ruff check .
+      - run: uv run pyright
+
+  unit:
+    name: unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - run: uv sync --locked
+      - run: uv run pytest -v -m "not docker"
+
+  lab:
+    name: lab, isolation and exploits (compose)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - run: uv sync --locked
+      - name: Docker versions
+        run: docker version && docker compose version
+      # The first gate of `make up`, run on its own so an engine older than 28.0.0 fails
+      # here with its own message. The tests then start the lab with `make up`, all gates.
+      - name: Docker Engine is new enough for the lab
+        run: python3 scripts/check_docker.py engine
+      - name: Lab tests (make up, isolation, reset, tests/test_exploits.py)
+        run: uv run pytest -v -m docker
+
+  bandit:
+    name: bandit (against its baseline)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - run: uv sync --locked
+      - run: >-
+          uv run bandit -r app exploits metadata scripts
+          -c pyproject.toml -b security/bandit-baseline.json
+
+  semgrep:
+    name: semgrep (against the expected findings)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      # Security rules for this stack: Python, Flask, Jinja2, requests, cryptography and
+      # HTML templates. Each directory is checked out and passed as one --config.
+      RULE_DIRS: |
+        python/lang/security
+        python/flask/security
+        python/jinja2/security
+        python/requests/security
+        python/cryptography/security
+        generic/html-templates/security
+        html/security
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.SEMGREP_RULES_REPOSITORY }}
+          ref: ${{ env.SEMGREP_RULES_SHA }}
+          path: .semgrep-rules
+          persist-credentials: false
+          sparse-checkout: ${{ env.RULE_DIRS }}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - run: uv sync --locked
+      - name: semgrep
+        run: |
+          configs=()
+          for dir in $RULE_DIRS; do
+            test -d ".semgrep-rules/$dir" || { echo "::error::missing rules: $dir"; exit 1; }
+            configs+=(--config ".semgrep-rules/$dir")
+          done
+          uv run semgrep scan --metrics=off --disable-version-check "${configs[@]}" \
+            --json --output "$RUNNER_TEMP/semgrep.json" app exploits metadata scripts
+      - name: Findings match security/semgrep-expected.json
+        run: uv run python scripts/check_semgrep.py "$RUNNER_TEMP/semgrep.json" security/semgrep-expected.json
+
+  pip-audit:
+    name: pip-audit (the app's dependencies)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - run: uv sync --locked
+      # Exactly what the app image installs: the project's dependencies from uv.lock, with
+      # hashes, without the exploit and dev groups.
+      - run: >-
+          uv export --locked --no-default-groups --no-emit-project --format requirements-txt
+          --output-file "$RUNNER_TEMP/app-requirements.txt"
+      - run: uv run pip-audit --strict --disable-pip -r "$RUNNER_TEMP/app-requirements.txt"
+
+  gitleaks:
+    name: gitleaks (whole history)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      # SHA-256 of gitleaks_8.30.1_linux_x64.tar.gz, from the release's checksums file.
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install gitleaks (pinned, checksum verified)
+        run: |
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            --output "$RUNNER_TEMP/$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" gitleaks
+      - run: '"$RUNNER_TEMP/gitleaks" git --redact --no-banner --exit-code 1 .'

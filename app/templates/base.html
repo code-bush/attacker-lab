@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Brightledger{% endblock %} · attacker-lab</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='lab.css') }}">
+</head>
+<body>
+  <div class="lab-banner" role="alert">{{ banner }}</div>
+  <header>
+    <a class="brand" href="{{ url_for('lab.index') }}">Brightledger</a>
+    <nav>
+      {% if g.user %}
+        <a href="{{ url_for('lab.invoices') }}">Invoices</a>
+        {% if g.user['role'] == 'admin' %}<a href="{{ url_for('lab.admin') }}">Admin</a>{% endif %}
+        <span class="who">Signed in as {{ g.user['username'] }}</span>
+        <form method="post" action="{{ url_for('lab.logout') }}" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit">Sign out</button>
+        </form>
+      {% else %}
+        <a href="{{ url_for('lab.login') }}">Sign in</a>
+      {% endif %}
+    </nav>
+  </header>
+  <main>
+    {% for message in get_flashed_messages() %}<p class="flash">{{ message }}</p>{% endfor %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

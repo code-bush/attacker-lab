@@ -301,10 +301,15 @@ def test_metadata_reachable_from_app_only(lab: Lab) -> None:
         port_cmd.stdout
     )
 
-    # The proxy's own route does not lead there either, whatever Host header is sent.
-    for headers in ({}, {"Host": "metadata"}, {"Host": "metadata:80"}):
+    # The proxy's own route does not lead there either, whatever Host header is sent. The
+    # app answers every one: 404 for its own Host, 421 (Host refused) for any other.
+    for headers, expected in (
+        ({}, HTTPStatus.NOT_FOUND),
+        ({"Host": "metadata"}, HTTPStatus.MISDIRECTED_REQUEST),
+        ({"Host": "metadata:80"}, HTTPStatus.MISDIRECTED_REQUEST),
+    ):
         status_code, text = http_get(f"http://127.0.0.1:{lab.port}{CREDENTIALS_PATH}", headers)
-        assert status_code == HTTPStatus.NOT_FOUND, (headers, status_code, text)
+        assert status_code == expected, (headers, status_code, text)
         assert FAKE_ACCESS_KEY not in text
 
 
@@ -314,7 +319,9 @@ def test_proxy_is_not_a_forward_proxy(lab: Lab) -> None:
         f"GET http://metadata{CREDENTIALS_PATH} HTTP/1.1\r\n"
         "Host: metadata\r\nConnection: close\r\n\r\n".encode(),
     )
-    assert absolute_form.startswith(b"HTTP/1.1 404"), absolute_form[:200]
+    # Caddy takes the Host from the absolute URI; the app refuses it (421), which shows the
+    # request reached the app and not the metadata service.
+    assert absolute_form.startswith(b"HTTP/1.1 421"), absolute_form[:200]
     assert FAKE_ACCESS_KEY.encode() not in absolute_form
 
     for target in ("1.1.1.1:443", "metadata:80"):

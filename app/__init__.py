@@ -1,0 +1,91 @@
+"""Brightledger: the lab's deliberately vulnerable invoicing app.
+
+Deliberately vulnerable training lab. Never expose to a network.
+
+The container runs ``waitress-serve --call app:create_app``. Settings come from the
+environment unless a test passes them in ``config``:
+
+- LAB_PORT            the port the lab is published on, 127.0.0.1:<port> (default 8088)
+- LAB_DATABASE        the SQLite file (default /data/lab.db, a named volume)
+- LAB_ADMIN_PASSWORD  the admin's seed password (default in app/seed.py)
+"""
+
+import logging
+import os
+import secrets
+from collections.abc import Mapping
+
+from flask import Flask, render_template
+from flask.typing import ResponseReturnValue
+from werkzeug.exceptions import HTTPException
+from werkzeug.wrappers import Response
+
+from app import db, security, seed
+from app.settings import setting, setting_str
+from app.views import bp
+
+BANNER = "Deliberately vulnerable training lab. Never expose to a network."
+DEFAULT_PORT = 8088
+DEFAULT_DATABASE = "/data/lab.db"
+MAX_PORT = 65535
+
+
+def _port_from_env() -> int:
+    text = os.environ.get("LAB_PORT", str(DEFAULT_PORT))
+    if not text.isdigit() or not 0 < int(text) <= MAX_PORT:
+        raise ValueError(f"LAB_PORT must be a TCP port number from 1 to {MAX_PORT}, got {text!r}")
+    return int(text)
+
+
+def create_app(config: Mapping[str, object] | None = None) -> Flask:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    app = Flask(__name__)
+    app.config.from_mapping(
+        # A new key at every start: restarting the lab signs everyone out.
+        SECRET_KEY=secrets.token_bytes(32),
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        MAX_CONTENT_LENGTH=64 * 1024,
+        DATABASE=os.environ.get("LAB_DATABASE", DEFAULT_DATABASE),
+        ADMIN_PASSWORD=seed.admin_password(),
+    )
+    if config is not None:
+        app.config.from_mapping(config)
+    if "LAB_PORT" not in app.config:
+        app.config["LAB_PORT"] = _port_from_env()
+    port = setting(app, "LAB_PORT")
+    if not isinstance(port, int) or not 0 < port <= MAX_PORT:
+        raise ValueError(f"LAB_PORT must be a TCP port number, got {port!r}")
+    app.config["ALLOWED_HOSTS"] = security.allowed_hosts(port)
+    app.config["ORIGIN"] = f"http://127.0.0.1:{port}"
+
+    db.init_db(setting_str(app, "DATABASE"), setting_str(app, "ADMIN_PASSWORD"))
+
+    # Order matters: the Host check runs before anything else reads the request.
+    app.before_request(security.refuse_unknown_host)
+    app.before_request(security.check_csrf)
+    app.before_request(security.load_user)
+    app.teardown_appcontext(db.close_db)
+    app.after_request(_security_headers)
+    app.register_error_handler(HTTPException, _error_page)
+    app.context_processor(_template_globals)
+    app.register_blueprint(bp)
+    return app
+
+
+def _template_globals() -> dict[str, object]:
+    return {"banner": BANNER, "csrf_token": security.csrf_token}
+
+
+def _security_headers(response: Response) -> Response:
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    # Reset links carry their token in the URL; keep it out of Referer headers.
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+def _error_page(exc: HTTPException) -> ResponseReturnValue:
+    """Error pages carry the banner like every other page, and no internals."""
+    code = exc.code or 500
+    return render_template("error.html", code=code, name=exc.name), code

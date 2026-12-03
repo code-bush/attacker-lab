@@ -1,0 +1,8 @@
+# Only the app image builds from the repository root. Send it the app and the lock, nothing
+# else (no .git, no .venv, no tests, no local databases).
+*
+!app/
+!pyproject.toml
+!uv.lock
+app/Dockerfile
+**/__pycache__
