@@ -1,3 +1,24 @@
 {
-  "results": []
+  "results": [
+    {
+      "code": "12     # VULNERABLE (a04-password-hashing): unsalted, fast MD5. Do not copy.\n13     return hashlib.md5(password.encode()).hexdigest()\n14 \n",
+      "col_offset": 11,
+      "end_col_offset": 41,
+      "filename": "app/passwords.py",
+      "issue_confidence": "HIGH",
+      "issue_cwe": {
+        "id": 327,
+        "link": "https://cwe.mitre.org/data/definitions/327.html"
+      },
+      "issue_severity": "HIGH",
+      "issue_text": "Use of weak MD5 hash for security. Consider usedforsecurity=False",
+      "line_number": 13,
+      "line_range": [
+        13
+      ],
+      "more_info": "https://bandit.readthedocs.io/en/1.9.4/plugins/b324_hashlib.html",
+      "test_id": "B324",
+      "test_name": "hashlib"
+    }
+  ]
 }

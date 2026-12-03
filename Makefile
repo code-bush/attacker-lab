@@ -11,7 +11,7 @@ export LAB_PORT
 # and it must be the same project that gets started.
 PYTHON ?= python3
 
-.PHONY: up down reset logs
+.PHONY: up down reset logs steal-db
 
 # 1. Docker Engine 28.0.0+ (the lab network's host isolation needs it).
 # 2. The port is free. Skipped while this project's proxy is already running, so a second
@@ -43,3 +43,15 @@ reset:
 
 logs:
 	docker compose logs --follow
+
+# For the a04-password-hashing exercise: "a copy of the database leaked". Copies the
+# database file out of the running app container to stolen/lab.db on this machine.
+# `docker compose cp` reads from the container and writes nothing into it; the lab's
+# containers, network and published port are left as they are.
+steal-db:
+	@mkdir -p stolen
+	@docker compose cp app:/data/lab.db stolen/lab.db || { \
+		echo "Could not copy the database. Is the lab running? Start it with \`make up\`." >&2; \
+		exit 1; \
+	}
+	@echo "Copied the lab's database to stolen/lab.db"

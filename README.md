@@ -42,7 +42,12 @@ make up       # http://127.0.0.1:8088/ (make up LAB_PORT=8089 to use another por
 make down     # stop it; the data stays
 make reset    # throw away all lab state, then start again from the seed data
 make logs     # follow the containers' logs
+make steal-db # copy the lab's database to stolen/lab.db (for a04-password-hashing)
 ```
+
+`make steal-db` plays "a copy of the database leaked". It reads the database file out of
+the running app container and writes it to `stolen/` in your checkout, which git ignores.
+It changes nothing in the lab.
 
 `make up` checks the engine version, creates the containers without starting them, and
 verifies that the lab network has no address on your machine; it removes the lab if that
@@ -106,7 +111,7 @@ as the posts are published.
 
 | ID | OWASP Top 10 class | Post |
 |----|--------------------|------|
-| *(none yet; exercises are added one at a time)* | | |
+| `a04-password-hashing` | A04 Cryptographic Failures | *(not published yet)* |
 
 Run an exploit against the running lab:
 

@@ -320,12 +320,10 @@ def test_admin_password_defaults_to_the_seed(monkeypatch: pytest.MonkeyPatch) ->
     assert seed.SEED_PASSWORDS["admin"] == _harness.SEED_ADMIN_PASSWORD
 
 
-def test_passwords_are_salted_scrypt() -> None:
-    first, second = hash_password("lab-sunshine"), hash_password("lab-sunshine")
-    assert first != second
-    assert first.startswith("scrypt$")
-    assert verify_password("lab-sunshine", first)
-    assert not verify_password("lab-sunshin", first)
+def test_password_hashes_verify() -> None:
+    stored = hash_password("lab-sunshine")
+    assert verify_password("lab-sunshine", stored)
+    assert not verify_password("lab-sunshin", stored)
 
 
 def test_database_is_created_once(app: Flask) -> None:
