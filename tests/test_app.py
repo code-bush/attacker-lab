@@ -1,6 +1,7 @@
 """The lab app, through Flask's test client (no Docker), and its reset through the stack."""
 
 import contextlib
+import logging
 import re
 import sqlite3
 import sys
@@ -19,6 +20,7 @@ from flask.testing import FlaskClient
 from werkzeug.test import TestResponse
 
 from app import BANNER, create_app, mailbox, seed, sessions
+from app.invoices import get_invoice
 from app.passwords import hash_password, verify_password
 from app.settings import setting_str
 from app.views import LOGIN_FAILED, PAYMENT_REFUSED, RESET_SENT
@@ -133,6 +135,7 @@ PAGES: list[tuple[str | None, str, str | None, HTTPStatus]] = [
     ("/reset/<token>", "/reset/not-a-real-token", None, HTTPStatus.NOT_FOUND),
     ("/invoices", "/invoices", "alice", HTTPStatus.OK),
     ("/invoices/<int:invoice_id>", "/invoices/1", "alice", HTTPStatus.OK),
+    ("/invoices/<int:invoice_id>", "/invoices/3", "alice", HTTPStatus.NOT_FOUND),
     ("/invoices/<int:invoice_id>", "/invoices/999", "alice", HTTPStatus.NOT_FOUND),
     (
         "/invoices/<int:invoice_id>/comments",
@@ -250,6 +253,97 @@ def test_search_finds_your_invoices_by_customer_or_number(app: Flask) -> None:
     everything = alice.get("/invoices?q=").get_data(as_text=True)
     assert "INV-1001" in everything
     assert "INV-1002" in everything
+
+
+def invoice_ids(app: Flask, username: str) -> list[int]:
+    with database(app) as conn:
+        rows = conn.execute(
+            "SELECT i.id FROM invoices i JOIN users u ON u.id = i.owner_id"
+            " WHERE u.username = ? ORDER BY i.id",
+            (username,),
+        ).fetchall()
+    assert rows, f"{username} has no seeded invoices"
+    return [row["id"] for row in rows]
+
+
+MISSING_INVOICE_ID = 999
+
+
+def test_your_own_invoice_is_200(app: Flask) -> None:
+    alice = signed_in(app, "alice")
+    for invoice_id in invoice_ids(app, "alice"):
+        response = alice.get(f"/invoices/{invoice_id}")
+        assert response.status_code == HTTPStatus.OK
+        assert "<dt>Owner</dt><dd>alice</dd>" in response.get_data(as_text=True)
+
+
+def test_another_users_invoice_is_404(app: Flask) -> None:
+    alice = signed_in(app, "alice")
+    for invoice_id in invoice_ids(app, "bob"):
+        response = alice.get(f"/invoices/{invoice_id}")
+        assert response.status_code == HTTPStatus.NOT_FOUND
+        page = response.get_data(as_text=True)
+        assert "INV-2" not in page
+        assert "bob" not in page
+
+
+def test_another_users_invoice_looks_like_a_missing_one(app: Flask) -> None:
+    """The same answer for "not yours" and "no such invoice", so IDs cannot be enumerated."""
+    alice = signed_in(app, "alice")
+    bobs = alice.get(f"/invoices/{invoice_ids(app, 'bob')[0]}")
+    missing = alice.get(f"/invoices/{MISSING_INVOICE_ID}")
+    assert missing.status_code == bobs.status_code == HTTPStatus.NOT_FOUND
+    assert missing.get_data() == bobs.get_data()
+    assert missing.headers.get("Content-Type") == bobs.headers.get("Content-Type")
+
+
+def test_a_refused_invoice_is_logged_for_both_causes(
+    app: Flask, caplog: pytest.LogCaptureFixture
+) -> None:
+    """One log event for "not yours" and "missing" alike: the enumeration signal."""
+    alice = signed_in(app, "alice")
+    alice_id = 1 + [name for name, _, _ in seed.USERS].index("alice")
+    bobs = invoice_ids(app, "bob")[0]
+    with caplog.at_level(logging.WARNING, logger="lab.security"):
+        alice.get(f"/invoices/{bobs}")
+        alice.get(f"/invoices/{MISSING_INVOICE_ID}")
+        alice.get(f"/invoices/{invoice_ids(app, 'alice')[0]}")
+    events = [r.getMessage() for r in caplog.records if "invoice_not_found" in r.getMessage()]
+    assert events == [
+        f"event=invoice_not_found user_id={alice_id} invoice_id={bobs}",
+        f"event=invoice_not_found user_id={alice_id} invoice_id={MISSING_INVOICE_ID}",
+    ]
+
+
+def test_comments_on_another_users_invoice_are_refused(app: Flask) -> None:
+    bob = signed_in(app, "bob")
+    token = bob.csrf("/invoices")
+    with database(app) as conn:
+        before = conn.execute("SELECT COUNT(*) FROM comments").fetchone()[0]
+    for invoice_id in [*invoice_ids(app, "alice"), MISSING_INVOICE_ID]:
+        response = bob.post(
+            f"/invoices/{invoice_id}/comments", data={"body": "hi", "csrf_token": token}
+        )
+        assert response.status_code == HTTPStatus.NOT_FOUND
+    with database(app) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM comments").fetchone()[0] == before
+
+
+def test_the_lookup_itself_filters_by_owner(app: Flask) -> None:
+    """Every caller of get_invoice gets the ownership rule, not just the pages."""
+    bobs = invoice_ids(app, "bob")[0]
+    with database(app) as conn:
+        users = {
+            row["username"]: row for row in conn.execute("SELECT id, username, role FROM users")
+        }
+        assert get_invoice(conn, bobs, users["alice"]) is None
+        own = get_invoice(conn, bobs, users["bob"])
+        assert own is not None
+        assert own["owner"] == "bob"
+        as_admin = get_invoice(conn, bobs, users["admin"])
+        assert as_admin is not None
+        assert as_admin["id"] == bobs
+        assert get_invoice(conn, MISSING_INVOICE_ID, users["bob"]) is None
 
 
 def test_comments_are_stored_and_shown(app: Flask) -> None:

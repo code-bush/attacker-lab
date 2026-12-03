@@ -117,9 +117,15 @@ def logout() -> BaseResponse:
 
 
 def visible_invoice(invoice_id: int) -> sqlite3.Row:
-    """The invoice for the invoice and comment pages, or 404."""
-    invoice = get_invoice(get_db(), invoice_id)
+    """The invoice if the signed-in user may see it; 404 for someone else's, as for none."""
+    user = current_user()
+    invoice = get_invoice(get_db(), invoice_id, user)
     if invoice is None:
+        # Not yours and does-not-exist look the same here, and to the user. A run of these
+        # from one user is someone walking invoice IDs.
+        SECURITY_LOG.warning(
+            "event=invoice_not_found user_id=%d invoice_id=%d", user["id"], invoice_id
+        )
         abort(404)
     return invoice
 
