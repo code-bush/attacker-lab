@@ -14,7 +14,7 @@ dependencies = [
 [dependency-groups]
 # The exploit scripts run on the reader's machine: stdlib and httpx only.
 exploits = [
-    "httpx==0.28.1",
+    "httpx==0.29.0",
 ]
 dev = [
     "bandit==1.9.4",
@@ -22,7 +22,7 @@ dev = [
     "pyright==1.1.414",
     "pytest==9.2.0",
     "ruff==0.17.6",
-    "semgrep==1.186.0",
+    "semgrep==1.188.0",
 ]
 
 [tool.uv]
